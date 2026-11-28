@@ -190,7 +190,7 @@ function HitsBox({ s, disabled, onAdd }: { s: CompetitorsState; disabled: boolea
           <div className="comp-kwi-head">
             <b>เจอจากคำค้นรอบล่าสุด — ยังไม่ได้เป็นคู่แข่ง ({s.hits.length})</b>
             {s.hitsJudge
-              ? <span className="muted comp-small"> · Claude คัด: ✅ {yes.length} น่าจะคู่แข่ง · ⚪ {no.length} ไม่เกี่ยว{unjudged.length ? ` · ${unjudged.length} ยังไม่ได้คัด` : ""} · {when(s.hitsJudge.at)} · {s.hitsJudge.model}</span>
+              ? <span className="muted comp-small"> · Claude คัด: ✅ {yes.length} น่าจะคู่แข่ง · ⚪ {no.length} ไม่เกี่ยว{unjudged.length ? ` · ${unjudged.length} ยังไม่ได้คัด (กด 🔍 คัดเพิ่ม)` : ""} · {when(s.hitsJudge.at)} · {s.hitsJudge.model}</span>
               : <span className="muted comp-small"> · ยังไม่ได้ให้ Claude คัด (กด 🔍 หาคู่แข่งจากคำค้น)</span>}
           </div>
           {s.keywordScans.length > 0 && <div className="muted comp-small">{s.keywordScans.map((k) => `"${k.keyword}" ~${k.total ?? "?"} แอด${k.loose ? " (หลวม)" : ""}`).join(" · ")}{s.keywordScans.some((k) => k.loose) && " · (หลวม) = วลีตรงตัวไม่เจอ เลยค้นแบบมีครบทุกคำ ผลปนมากกว่า"}</div>}
@@ -247,7 +247,7 @@ function Setup({ s, disabled, save, onIdeas, onFind }: { s: CompetitorsState; di
           {s.running?.kind === "keywords" ? "Claude กำลังคิด…" : s.keywordIdeas ? "✨ ให้ Claude คิดคำค้นใหม่" : "✨ ให้ Claude คิดคำค้น"}
         </button>
         <button className="btn primary comp-sm" disabled={!!s.running || disabled || !s.keywords.length} onClick={onFind}
-          title={s.running ? `${s.running.step} — รอให้เสร็จก่อน` : !s.keywords.length ? "เพิ่มคำค้นก่อน (พิมพ์เอง หรือกด ✨ ให้ Claude คิดคำค้น)" : `ค้นทั้ง ${s.keywords.length} คำใน Ad Library (ราว 1–3 นาที) แล้ว Claude คัดเพจที่เจอ (เสียค่า Claude 1 ครั้ง) · ไม่สแกนแอดคู่แข่งเดิม`}>
+          title={s.running ? `${s.running.step} — รอให้เสร็จก่อน` : !s.keywords.length ? "เพิ่มคำค้นก่อน (พิมพ์เอง หรือกด ✨ ให้ Claude คิดคำค้น)" : `ค้นทั้ง ${s.keywords.length} คำใน Ad Library (ราว 1–3 นาที) แล้ว Claude คัดเฉพาะเพจที่ยังไม่มีป้าย (เพจที่คัดแล้วเก็บป้ายเดิม · ไม่มีเพจใหม่ = ไม่เสียค่า Claude) · ไม่สแกนแอดคู่แข่งเดิม`}>
           {s.running?.kind === "find" ? "กำลังหา…" : "🔍 หาคู่แข่งจากคำค้น"}
         </button>
       </div>
@@ -523,7 +523,10 @@ function CopyCard({ x, label, c }: { x: CopySet; label: string; c: CompetitorCop
 function CopyIdeas({ s, onRun, onImages, onVideos }: { s: CompetitorsState; onRun: () => void; onImages: () => void; onVideos: () => void }) {
   const c = s.copy;
   const hasAds = s.competitors.some((x) => s.scans[x.pageId]?.status === "ok");
-  if (!hasAds && !c) return null;
+  // แสดงการ์ดตลอด (ผู้ใช้สั่ง 28/11) — ไม่มีแอดคู่แข่ง = ปุ่ม ✨ กดไม่ได้ + บอกว่าต้องทำอะไรก่อน
+  const need = !s.competitors.length
+    ? "ยังไม่มีคู่แข่ง — เพิ่มคู่แข่ง (หรือกด 🔍 หาคู่แข่งจากคำค้น) แล้วกด 🔄 รีเฟรชข้อมูล เพื่อดึงแอดก่อน"
+    : "ยังไม่มีแอดคู่แข่งให้ Claude อ่าน — กด 🔄 รีเฟรชข้อมูล เพื่อดึงแอดของคู่แข่งก่อน";
   const busy = s.running?.kind === "copy";
   const imgBusy = s.running?.kind === "image";
   const vidBusy = s.running?.kind === "video";
@@ -535,7 +538,7 @@ function CopyIdeas({ s, onRun, onImages, onVideos }: { s: CompetitorsState; onRu
           {c ? `อิงแอดคู่แข่ง ${c.adsUsed} แอด + "ธุรกิจของเรา" · คิดเมื่อ ${when(c.at)} · ${c.model}` : "ยังไม่เคยคิด"}
         </span></h3>
         <span className="spacer" />
-        <button className="btn primary" disabled={!!s.running || !hasAds} onClick={onRun}>
+        <button className="btn primary" disabled={!!s.running || !hasAds} onClick={onRun} title={hasAds ? undefined : need}>
           {busy ? "Claude กำลังคิด…" : c ? "✨ คิดใหม่" : "✨ คิดความสนใจ + คำโฆษณา 5 ชุด"}
         </button>
       </div>
@@ -543,6 +546,7 @@ function CopyIdeas({ s, onRun, onImages, onVideos }: { s: CompetitorsState; onRu
         กดแล้วเสียค่า API ตามรุ่นที่เลือก · ค้นคลังความสนใจของ Meta แบบอ่านอย่างเดียว ไม่สร้างอะไรบน Meta
         {!s.summary && " · ยังไม่มีผลสรุป → Claude จะหามุมใหม่เองจากแอด"}
       </p>
+      {!hasAds && <div className="comp-warn">ℹ {need}{c && " · ชุดเดิมด้านล่างยังใช้ได้ (🎨 🎬 กดได้ตามปกติ)"}</div>}
       {busy && <div className="comp-busy">⏳ {s.running?.step} (ราว 1 นาที)</div>}
       {s.copyError && !busy && <div className="comp-warn">⚠ Claude คิดไม่ได้: {s.copyError}</div>}
       {c && (
@@ -689,7 +693,6 @@ function resultsOf(s: CompetitorsState) {
     s.hits.length || s.keywordScans.length ? `ผลค้นคำค้น (${s.hits.length} เพจที่ยังไม่ได้เป็นคู่แข่ง)` : "",
     s.summary || s.summaryError ? "สรุปจาก Claude" : "",
     s.keywordIdeas || s.keywordIdeasError ? "คำค้นที่ Claude แนะนำ" : "",
-    s.copy || s.copyError ? `ความสนใจ + คำโฆษณา${s.copy?.sets.length ? ` ${s.copy.sets.length} ชุด` : ""}${s.copy?.imagesAt ? " + prompt ภาพ" : ""}${s.copy?.videosAt ? " + prompt คลิป" : ""}` : "",
     s.lastScan && !scans.length ? "เวลาสแกนล่าสุด" : "",
   ];
   return parts.filter(Boolean);
@@ -714,7 +717,7 @@ function TopTools({ s, saving, onRefresh, onClear }: { s: CompetitorsState | nul
         {s?.running?.kind === "scan" ? "⏳ กำลังรีเฟรช…" : "🔄 รีเฟรชข้อมูล"}
       </button>
       <button className="btn danger" disabled={off || !items.length} onClick={() => setAsk(true)}
-        title={why ?? (items.length ? "ล้างผลลัพธ์ทั้งหมด · เก็บธุรกิจ คู่แข่ง คำค้นไว้" : "ยังไม่มีผลลัพธ์ให้ล้าง")}>
+        title={why ?? (items.length ? "ล้างผลสแกน + ผลค้น + สรุป · เก็บธุรกิจ คู่แข่ง คำค้น คำโฆษณาไว้" : "ยังไม่มีผลลัพธ์ให้ล้าง")}>
         🗑 ล้างข้อมูล
       </button>
       {ask && s && createPortal(
@@ -732,9 +735,10 @@ function TopTools({ s, saving, onRefresh, onClear }: { s: CompetitorsState | nul
                 <li>ธุรกิจของเรา</li>
                 <li>รายชื่อคู่แข่ง {s.competitors.length} เจ้า</li>
                 <li>คำค้น {s.keywords.length} คำ</li>
+                {s.copy && <li>ความสนใจ + คำโฆษณา {s.copy.sets.length} ชุด{s.copy.imagesAt ? " + prompt ภาพ" : ""}{s.copy.videosAt ? " + prompt คลิป" : ""}</li>}
               </ul>
             </div>
-            <div className="comp-warn">⚠ ล้างแล้วกู้คืนไม่ได้ — ต้องกด 🔄 รีเฟรชข้อมูล และกด ✨ คิดคำโฆษณาใหม่ (เสียค่า Claude อีกครั้ง)</div>
+            <div className="comp-warn">⚠ ล้างแล้วกู้คืนไม่ได้ — ต้องกด 🔄 รีเฟรชข้อมูลใหม่ (สรุปจาก Claude เสียค่าอีกครั้ง)</div>
             <div className="comp-clear-btns">
               <button className="btn" onClick={() => setAsk(false)} disabled={busy}>ยกเลิก</button>
               <button className="btn primary comp-clear-go" onClick={clear} disabled={busy}>{busy ? "กำลังล้าง…" : "ยืนยัน ล้างข้อมูล"}</button>

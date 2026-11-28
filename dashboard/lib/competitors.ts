@@ -143,7 +143,8 @@ export async function saveConfig(input: ConfigInput): Promise<{ ok: true; state:
 
 /* ---------------- 🗑 ล้างผลลัพธ์ ---------------- */
 
-/** ล้างผลทั้งหมด (สแกน · คำค้น · สรุป · คำโฆษณา/ภาพ/คลิป) · เก็บธุรกิจ คู่แข่ง คำค้นไว้ · ห้ามระหว่างมีงานเบื้องหลัง */
+/** ล้างผลสแกน + ผลค้น + สรุป · เก็บธุรกิจ คู่แข่ง คำค้น และคำโฆษณา/ภาพ/คลิปไว้ (ผู้ใช้สั่ง 28/11 — ต้องกด ✨ คิดใหม่ถึงจะแทนชุดเดิม)
+ *  ห้ามระหว่างมีงานเบื้องหลัง */
 export async function clearResults(): Promise<{ ok: true; state: CompetitorsState } | { ok: false; error: string }> {
   if (gc.__adsCompetitorsRun) return { ok: false, error: busyText() };
   const s = await update((s) => {
@@ -153,8 +154,6 @@ export async function clearResults(): Promise<{ ok: true; state: CompetitorsStat
     s.lastScan = null;
     s.summary = null;
     s.summaryError = null;
-    s.copy = null;
-    s.copyError = null;
     s.keywordIdeas = null;
     s.keywordIdeasError = null;
     s.hitsJudge = null;
@@ -234,7 +233,8 @@ async function runScan() {
 }
 
 /** ค้นทุกคำค้นใน Ad Library → เพจที่ยังไม่ได้เป็นคู่แข่ง (ใช้ทั้ง 🔄 รีเฟรช และ 🔍 หาคู่แข่งจากคำค้น)
- *  ผลใหม่ = ป้ายที่ Claude คัดรอบก่อนหายไปด้วย (เพจชุดใหม่ ยังไม่ได้คัด) */
+ *  เพจที่ Claude เคยคัดแล้วเก็บป้าย ✅/⚪ เดิมไว้ · เพจที่เพิ่งเจอ = ยังไม่ได้คัด (ผู้ใช้สั่ง 28/11)
+ *  คืนจำนวนเพจที่ยังไม่ได้คัด */
 async function searchKeywords(browser: Awaited<ReturnType<typeof openBrowser>>, cfg: Stored): Promise<number> {
   const hits = new Map<string, KeywordHit>();
   const kwScans: KeywordScan[] = [];
@@ -260,12 +260,15 @@ async function searchKeywords(browser: Awaited<ReturnType<typeof openBrowser>>, 
   }
   const s = await update((s) => {
     const keep = new Set(s.competitors.map((c) => c.pageId));
+    const old = new Map(s.hits.filter((h) => h.verdict).map((h) => [h.pageId, h]));
     s.keywordScans = kwScans;
-    s.hits = [...hits.values()].filter((h) => !keep.has(h.pageId)).sort((a, b) => b.ads - a.ads);
-    s.hitsJudge = null;
+    s.hits = [...hits.values()].filter((h) => !keep.has(h.pageId)).sort((a, b) => b.ads - a.ads).map((h) => {
+      const o = old.get(h.pageId);
+      return o ? { ...h, verdict: o.verdict, why: o.why } : h;
+    });
     s.hitsJudgeError = null;
   });
-  return s.hits.length;
+  return s.hits.filter((h) => !h.verdict).length;
 }
 
 /* ---------------- 🔍 หาคู่แข่งจากคำค้น (ค้นคำค้นอย่างเดียว → Claude คัดเพจ) ---------------- */
@@ -289,24 +292,24 @@ async function runFind() {
     await update((s) => { s.hitsJudgeError = (e as Error).message; });
     return;
   }
-  let found = 0;
+  let fresh = 0;
   try {
-    found = await searchKeywords(browser, cfg);
+    fresh = await searchKeywords(browser, cfg);
   } catch (e) {
     await update((s) => { s.hitsJudgeError = `ค้นคำค้นไม่จบ: ${(e as Error).message}`; });
     return;
   } finally {
     await browser.close().catch(() => {});
   }
-  if (!found) return;
-  step(`Claude กำลังคัด ${Math.min(found, HITS_FOR_JUDGE)} เพจ…`);
+  if (!fresh) return;   // ทุกเพจมีป้ายแล้ว → ไม่ต้องเสียค่า Claude
+  step(`Claude กำลังคัด ${Math.min(fresh, HITS_FOR_JUDGE)} เพจที่เพิ่งเจอ…`);
   await runJudge();
 }
 
-/** Claude คัดเพจที่เจอ — ไม่เปลี่ยนรายการเพจ แค่ติดป้าย yes/no + เหตุผล (คัดไม่ได้ = รายการเดิมยังอยู่) */
+/** Claude คัดเพจที่ยังไม่มีป้าย — ไม่เปลี่ยนรายการเพจ แค่ติดป้าย yes/no + เหตุผล (คัดไม่ได้ = รายการเดิมยังอยู่) */
 async function runJudge() {
   const s = await load();
-  const pages = s.hits.slice(0, HITS_FOR_JUDGE);
+  const pages = s.hits.filter((h) => !h.verdict).slice(0, HITS_FOR_JUDGE);
   const input = {
     business: s.business,
     competitors: s.competitors.map((c) => c.name),
