@@ -1,6 +1,6 @@
 {
   "name": "ads-dashboard",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3100 -H 127.0.0.1",
