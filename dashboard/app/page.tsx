@@ -4,12 +4,13 @@ import AgentCompare from "@/components/AgentCompare";
 import CampaignTable from "@/components/CampaignTable";
 import ConnectPanel from "@/components/ConnectPanel";
 import CreatePanel from "@/components/CreatePanel";
+import IgPanel from "@/components/IgPanel";
 import InsightsPanel from "@/components/InsightsPanel";
 import TrendChart from "@/components/TrendChart";
 import { campaignStats, dateWindow, fmt, seriesByAgent, totals } from "@/lib/calc";
 import { AGENTS, MetricsResponse, Prefix, PREFIXES } from "@/lib/types";
 
-type Tab = "overview" | "insights" | "create" | "connect";
+type Tab = "overview" | "insights" | "create" | "ig" | "connect";
 type Metric = "spend" | "results" | "link_clicks";
 const METRIC_LABEL: Record<Metric, string> = { spend: "ค่าใช้จ่าย (บาท)", results: "ผลลัพธ์", link_clicks: "คลิกลิงก์" };
 
@@ -32,7 +33,7 @@ export default function Page() {
   // ลิงก์จากหน้าอื่น เช่น /?tab=connect#competitors-claude (หน้าคู่แข่ง → การ์ดคีย์ Claude)
   useEffect(() => {
     const t = new URLSearchParams(location.search).get("tab");
-    if (t === "overview" || t === "insights" || t === "create" || t === "connect") setTab(t);
+    if (t === "overview" || t === "insights" || t === "create" || t === "ig" || t === "connect") setTab(t);
   }, []);
   const [days, setDays] = useState(14);
   const [agent, setAgent] = useState<Prefix | "all">("all");
@@ -91,6 +92,7 @@ export default function Page() {
             <button role="tab" aria-selected={tab === "overview"} onClick={() => setTab("overview")}>ภาพรวม</button>
             <button role="tab" aria-selected={tab === "insights"} onClick={() => setTab("insights")}>วิเคราะห์โฆษณา</button>
             <button role="tab" aria-selected={tab === "create"} onClick={() => setTab("create")}>＋ สร้างโฆษณา</button>
+            <button role="tab" aria-selected={tab === "ig"} onClick={() => setTab("ig")}>เก็บรายชื่อ IG</button>
             <button role="tab" aria-selected={tab === "connect"} onClick={() => setTab("connect")}>เชื่อมต่อ API</button>
           </nav>
           <span className="spacer" />
@@ -109,7 +111,7 @@ export default function Page() {
         {err && <div className="banner">โหลดข้อมูลไม่สำเร็จ: {err}</div>}
         {!data && !err && <div className="empty">กำลังโหลด…</div>}
 
-        {data && data.demo && tab !== "create" && tab !== "insights" && (
+        {data && data.demo && tab !== "create" && tab !== "insights" && tab !== "ig" && (
           <div className="banner">
             <span>⚠</span>
             <span>ยังไม่มีข้อมูลจริง — ตัวเลขทั้งหมดในหน้านี้เป็น<b>ข้อมูลตัวอย่าง</b> เชื่อมต่อแล้วข้อมูลจริงจะแทนที่ทันที</span>
@@ -180,6 +182,8 @@ export default function Page() {
         {tab === "insights" && <InsightsPanel />}
 
         {tab === "create" && <CreatePanel onCreated={load} />}
+
+        {tab === "ig" && <IgPanel />}
 
         {data && tab === "connect" && (
           <>
