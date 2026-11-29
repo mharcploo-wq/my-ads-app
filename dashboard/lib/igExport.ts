@@ -25,6 +25,11 @@ export function toCsv(people: IgPerson[]): string {
   return "﻿" + [HEAD, ...rows(people)].map((r) => r.map(q).join(",")).join("\r\n") + "\r\n";
 }
 
+/** ลิงก์โปรไฟล์ล้วน บรรทัดละลิงก์ — วางลงโปรแกรม caption link ได้ทันที */
+export function toLinks(people: IgPerson[]): string {
+  return people.map((p) => profileUrl(p.username) + "\r\n").join("");
+}
+
 /* ---------- xlsx: zip ที่มีไฟล์ XML 5 ไฟล์ ---------- */
 
 const CRC = (() => {

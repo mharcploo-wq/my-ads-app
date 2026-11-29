@@ -27,6 +27,7 @@ export default function IgPanel() {
   const [filterQ, setFilterQ] = useState("");
   const [kw, setKw] = useState("");
   const [publicOnly, setPublicOnly] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
     try { setSt(await (await fetch("/api/ig", { cache: "no-store" })).json()); } catch { /* ลองใหม่รอบหน้า */ }
@@ -50,6 +51,19 @@ export default function IgPanel() {
     const t = setInterval(() => { loadStatus(); if (running) loadPeople(); }, running ? 3000 : 15000);
     return () => clearInterval(t);
   }, [running, loadStatus, loadPeople]);
+
+  /** คัดลอกลิงก์ทุกคนตามตัวกรองตอนนี้ (บรรทัดละลิงก์) ไปวางในโปรแกรม caption link */
+  async function copyLinks() {
+    try {
+      const text = await (await fetch(`/api/ig/export?format=txt&${params()}`, { cache: "no-store" })).text();
+      await navigator.clipboard.writeText(text);
+      const count = text.split("\n").filter((l) => l.trim()).length;
+      setCopied(`คัดลอกแล้ว ${n(count)} ลิงก์ — ไปวางในโปรแกรม caption link ได้เลย`);
+    } catch {
+      setCopied("คัดลอกไม่สำเร็จ — ลองกดปุ่ม ⬇ .txt แทน");
+    }
+    setTimeout(() => setCopied(null), 5000);
+  }
 
   async function act(body: object) {
     setBusy(true); setErr(null);
@@ -182,7 +196,10 @@ export default function IgPanel() {
               <span className="spacer" />
               <a className="btn" href={`/api/ig/export?format=xlsx&${params()}`}>⬇ Excel</a>
               <a className="btn" href={`/api/ig/export?format=csv&${params()}`}>⬇ CSV</a>
+              <button className="btn" disabled={!people?.total} onClick={copyLinks}>📋 คัดลอกลิงก์ทั้งหมด</button>
+              <a className="btn" href={`/api/ig/export?format=txt&${params()}`}>⬇ .txt</a>
             </div>
+            {copied && <div className="ig-muted ig-small" style={{ marginBottom: 8 }}>{copied}</div>}
             <div className="row" style={{ marginBottom: 8 }}>
               <input className="input" style={{ flex: 1, minWidth: 140 }} value={filterQ} onChange={(e) => setFilterQ(e.target.value)} placeholder="ค้นหาชื่อ…" />
               <select className="input" value={kw} onChange={(e) => setKw(e.target.value)}>
