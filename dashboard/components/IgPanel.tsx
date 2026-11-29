@@ -28,6 +28,7 @@ export default function IgPanel() {
   const [kw, setKw] = useState("");
   const [publicOnly, setPublicOnly] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [links, setLinks] = useState(""); // ลิงก์ตามตัวกรอง บรรทัดละลิงก์ — โชว์ในกล่อง caption link
 
   const loadStatus = useCallback(async () => {
     try { setSt(await (await fetch("/api/ig", { cache: "no-store" })).json()); } catch { /* ลองใหม่รอบหน้า */ }
@@ -40,7 +41,13 @@ export default function IgPanel() {
     return p;
   }, [filterQ, kw, publicOnly]);
   const loadPeople = useCallback(async () => {
-    try { setPeople(await (await fetch(`/api/ig/people?${params()}`, { cache: "no-store" })).json()); } catch { /* ลองใหม่รอบหน้า */ }
+    try {
+      const [p, l] = await Promise.all([
+        fetch(`/api/ig/people?${params()}`, { cache: "no-store" }).then((r) => r.json()),
+        fetch(`/api/ig/export?format=txt&${params()}`, { cache: "no-store" }).then((r) => r.text()),
+      ]);
+      setPeople(p); setLinks(l);
+    } catch { /* ลองใหม่รอบหน้า */ }
   }, [params]);
 
   const running = st?.job?.status === "running";
@@ -196,10 +203,18 @@ export default function IgPanel() {
               <span className="spacer" />
               <a className="btn" href={`/api/ig/export?format=xlsx&${params()}`}>⬇ Excel</a>
               <a className="btn" href={`/api/ig/export?format=csv&${params()}`}>⬇ CSV</a>
-              <button className="btn" disabled={!people?.total} onClick={copyLinks}>📋 คัดลอกลิงก์ทั้งหมด</button>
-              <a className="btn" href={`/api/ig/export?format=txt&${params()}`}>⬇ .txt</a>
             </div>
-            {copied && <div className="ig-muted ig-small" style={{ marginBottom: 8 }}>{copied}</div>}
+            <div className="ig-cap">
+              <div className="row" style={{ marginBottom: 8 }}>
+                <b>🔗 ส่งต่อ caption link</b>
+                <span className="ig-muted" style={{ fontSize: 12 }}>{n(people?.total ?? 0)} ลิงก์ · บรรทัดละลิงก์ · ตามตัวกรองด้านล่าง</span>
+                <span className="spacer" />
+                <button className="btn primary" disabled={!people?.total} onClick={copyLinks}>📋 คัดลอกทั้งหมด</button>
+                <a className="btn" href={`/api/ig/export?format=txt&${params()}`}>⬇ .txt</a>
+              </div>
+              <textarea readOnly value={links} placeholder="ยังไม่มีลิงก์ — เก็บรายชื่อก่อน หรือลองเปลี่ยนตัวกรอง" onFocus={(e) => e.currentTarget.select()} />
+              {copied && <div className="ig-cap-ok">{copied}</div>}
+            </div>
             <div className="row" style={{ marginBottom: 8 }}>
               <input className="input" style={{ flex: 1, minWidth: 140 }} value={filterQ} onChange={(e) => setFilterQ(e.target.value)} placeholder="ค้นหาชื่อ…" />
               <select className="input" value={kw} onChange={(e) => setKw(e.target.value)}>
