@@ -142,25 +142,40 @@ export async function saveConfig(input: ConfigInput): Promise<{ ok: true; state:
   return { ok: true, state: view(s) };
 }
 
-/* ---------------- 🗑 ล้างผลลัพธ์ ---------------- */
+/* ---------------- 🗑 ล้างข้อมูล ---------------- */
 
-/** ล้างผลสแกน + ผลค้น + สรุป · เก็บธุรกิจ คู่แข่ง คำค้น และคำโฆษณา/ภาพ/คลิปไว้ (ผู้ใช้สั่ง 28/11 — ต้องกด ✨ คิดใหม่ถึงจะแทนชุดเดิม)
- *  ห้ามระหว่างมีงานเบื้องหลัง */
-export async function clearResults(): Promise<{ ok: true; state: CompetitorsState } | { ok: false; error: string }> {
+const BACKUPS_KEEP = 3;
+const BACKUP_RE = /^competitors\.backup-\d{8}-\d{6}\.json$/;
+
+/** เก็บสำเนาไฟล์ก่อนล้าง → data/competitors.backup-YYYYMMDD-HHmmss.json · เหลือแค่ 3 ชุดล่าสุด
+ *  ไม่มีปุ่มกู้คืนในหน้าเว็บ (ผู้ใช้เลือก 29/11) — กดพลาดให้คัดลอกสำเนากลับเป็น competitors.json */
+async function backupFile() {
+  try { await fs.access(FILE); } catch { return; }
+  const t = new Date(Date.now() + 7 * 3_600_000).toISOString();   // เวลาไทย
+  const stamp = `${t.slice(0, 10).replaceAll("-", "")}-${t.slice(11, 19).replaceAll(":", "")}`;
+  const dir = path.dirname(FILE);
+  await fs.copyFile(FILE, path.join(dir, `competitors.backup-${stamp}.json`));
+  const old = (await fs.readdir(dir)).filter((f) => BACKUP_RE.test(f)).sort().reverse().slice(BACKUPS_KEEP);
+  await Promise.all(old.map((f) => fs.unlink(path.join(dir, f)).catch(() => undefined)));
+}
+
+/** ล้างทุกอย่างในหน้า ยกเว้น "ธุรกิจของเรา" (ผู้ใช้สั่ง 29/11 · 1B) — คู่แข่ง คำค้น ผลสแกน/ผลค้น สรุป คำโฆษณา + prompt ภาพ/คลิป
+ *  คีย์/รุ่น Claude อยู่แท็บเชื่อมต่อ API ไม่เกี่ยว · ห้ามระหว่างมีงานเบื้องหลัง */
+export async function clearAll(): Promise<{ ok: true; state: CompetitorsState } | { ok: false; error: string }> {
   if (gc.__adsCompetitorsRun) return { ok: false, error: busyText() };
-  const s = await update((s) => {
-    s.scans = {};
-    s.keywordScans = [];
-    s.hits = [];
-    s.lastScan = null;
-    s.summary = null;
-    s.summaryError = null;
-    s.keywordIdeas = null;
-    s.keywordIdeasError = null;
-    s.hitsJudge = null;
-    s.hitsJudgeError = null;
-  });
-  return { ok: true, state: view(s) };
+  try {
+    const s = await serial(async () => {
+      const old = await load();
+      await backupFile();
+      // ใส่คู่แข่ง/คำค้นเป็น [] ตรง ๆ — ถ้าไม่มีไฟล์ load() จะคืนรายการตั้งต้น 5 เจ้า
+      const fresh: Stored = { ...structuredClone(DEFAULTS), business: old.business, competitors: [], keywords: [] };
+      await save(fresh);
+      return fresh;
+    });
+    return { ok: true, state: view(s) };
+  } catch (e) {
+    return { ok: false, error: `ล้างข้อมูลไม่สำเร็จ: ${e instanceof Error ? e.message : String(e)}` };
+  }
 }
 
 /* ---------------- งานเบื้องหลัง (สแกน / สรุป) — ทีละงาน ---------------- */

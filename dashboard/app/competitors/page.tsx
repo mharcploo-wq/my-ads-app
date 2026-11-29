@@ -726,14 +726,19 @@ function PerCompetitor({ s, disabled, onState }: { s: CompetitorsState; disabled
 
 /* ---------------- หัวหน้า: 🔄 รีเฟรช + 🗑 ล้างข้อมูล ---------------- */
 
-/** มีผลลัพธ์อะไรค้างอยู่บ้าง — ใช้ทั้งเปิด/ปิดปุ่มล้าง และบอกในกล่องยืนยัน */
-function resultsOf(s: CompetitorsState) {
+/** ทุกอย่างที่ปุ่ม 🗑 จะลบ (ทุกอย่างยกเว้นธุรกิจของเรา · ผู้ใช้สั่ง 29/11) — ใช้ทั้งเปิด/ปิดปุ่ม และบอกในกล่องยืนยัน */
+function clearItemsOf(s: CompetitorsState) {
   const scans = Object.values(s.scans);
   const parts = [
+    s.competitors.length ? `รายชื่อคู่แข่ง ${s.competitors.length} เจ้า` : "",
+    s.keywords.length ? `คำค้น ${s.keywords.length} คำ` : "",
     scans.length ? `ผลสแกนแอด ${scans.length} เจ้า (${scans.reduce((n, x) => n + x.ads.length, 0)} แอด · รวมที่วางเอง)` : "",
     s.hits.length || s.keywordScans.length ? `ผลค้นคำค้น (${s.hits.length} เพจที่ยังไม่ได้เป็นคู่แข่ง)` : "",
     s.summary || s.summaryError ? "สรุปจาก Claude" : "",
     s.keywordIdeas || s.keywordIdeasError ? "คำค้นที่ Claude แนะนำ" : "",
+    s.copy || s.copyError
+      ? `ความสนใจ + คำโฆษณา${s.copy?.sets.length ? ` ${s.copy.sets.length} ชุด` : ""}${s.copy?.imagesAt ? " + prompt ภาพ" : ""}${s.copy?.videosAt ? " + prompt คลิป" : ""}`
+      : "",
     s.lastScan && !scans.length ? "เวลาสแกนล่าสุด" : "",
   ];
   return parts.filter(Boolean);
@@ -742,7 +747,7 @@ function resultsOf(s: CompetitorsState) {
 function TopTools({ s, saving, onRefresh, onClear }: { s: CompetitorsState | null; saving: boolean; onRefresh: () => void; onClear: () => Promise<boolean> }) {
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
-  const items = s ? resultsOf(s) : [];
+  const items = s ? clearItemsOf(s) : [];
   const off = !s || !!s.running || saving;
   const why = s?.running ? `${s.running.step} — รอให้เสร็จก่อน` : undefined;
   const clear = async () => {
@@ -758,7 +763,7 @@ function TopTools({ s, saving, onRefresh, onClear }: { s: CompetitorsState | nul
         {s?.running?.kind === "scan" ? "⏳ กำลังรีเฟรช…" : "🔄 รีเฟรชข้อมูล"}
       </button>
       <button className="btn danger" disabled={off || !items.length} onClick={() => setAsk(true)}
-        title={why ?? (items.length ? "ล้างผลสแกน + ผลค้น + สรุป · เก็บธุรกิจ คู่แข่ง คำค้น คำโฆษณาไว้" : "ยังไม่มีผลลัพธ์ให้ล้าง")}>
+        title={why ?? (items.length ? "ล้างทุกอย่างในหน้านี้ ยกเว้นธุรกิจของเรา" : "ยังไม่มีข้อมูลให้ล้าง")}>
         🗑 ล้างข้อมูล
       </button>
       {ask && s && createPortal(
@@ -774,12 +779,10 @@ function TopTools({ s, saving, onRefresh, onClear }: { s: CompetitorsState | nul
               <b>เก็บไว้เหมือนเดิม</b>
               <ul>
                 <li>ธุรกิจของเรา</li>
-                <li>รายชื่อคู่แข่ง {s.competitors.length} เจ้า</li>
-                <li>คำค้น {s.keywords.length} คำ</li>
-                {s.copy && <li>ความสนใจ + คำโฆษณา {s.copy.sets.length} ชุด{s.copy.imagesAt ? " + prompt ภาพ" : ""}{s.copy.videosAt ? " + prompt คลิป" : ""}</li>}
+                <li>คีย์ + รุ่น Claude (แท็บเชื่อมต่อ API)</li>
               </ul>
             </div>
-            <div className="comp-warn">⚠ ล้างแล้วกู้คืนไม่ได้ — ต้องกด 🔄 รีเฟรชข้อมูลใหม่ (สรุปจาก Claude เสียค่าอีกครั้ง)</div>
+            <div className="comp-warn">⚠ ในหน้านี้กู้คืนเองไม่ได้ — แอปเก็บสำเนาก่อนล้างไว้ในเครื่อง (3 ชุดล่าสุด) ถ้ากดพลาดกู้คืนจากสำเนาได้ (data/competitors.backup-…)</div>
             <div className="comp-clear-btns">
               <button className="btn" onClick={() => setAsk(false)} disabled={busy}>ยกเลิก</button>
               <button className="btn primary comp-clear-go" onClick={clear} disabled={busy}>{busy ? "กำลังล้าง…" : "ยืนยัน ล้างข้อมูล"}</button>
