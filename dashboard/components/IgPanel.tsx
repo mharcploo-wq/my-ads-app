@@ -1,13 +1,20 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { profileUrl, type IgAccount, type IgPerson, type IgStatus, type JobStatus } from "@/lib/igTypes";
+import { IG_CAP_MAX, IG_CAP_MIN, IG_CAP_STEP, profileUrl, type IgAccount, type IgPerson, type IgSafetySettings, type IgStatus, type JobStatus } from "@/lib/igTypes";
 
 type People = { total: number; all: number; keywords: string[]; rows: IgPerson[] };
 
 const STATUS_LABEL: Record<JobStatus, string> = {
-  running: "กำลังเก็บ…", paused: "หยุดชั่วคราว", cap: "ครบเพดานวันนี้", blocked: "IG เตือน — หยุดแล้ว", done: "เก็บเสร็จแล้ว", cancelled: "ยกเลิกแล้ว",
+  running: "กำลังเก็บ…", paused: "หยุดชั่วคราว", cap: "ครบเพดานวันนี้", blocked: "IG เตือน — หยุดแล้ว", cooldown: "พักหลัง IG เตือน", done: "เก็บเสร็จแล้ว", cancelled: "ยกเลิกแล้ว",
 };
 const n = (v: number | null | undefined) => (v == null ? "—" : v.toLocaleString("th-TH"));
+const thTime = (iso: string) => new Date(iso).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+/** เหลืออีกกี่นาที:วินาที / กี่ชั่วโมง */
+function left(iso: string) {
+  const ms = Math.max(0, Date.parse(iso) - Date.now());
+  if (ms >= 3600_000) return `${Math.floor(ms / 3600_000)} ชม. ${Math.floor((ms % 3600_000) / 60_000)} นาที`;
+  return `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, "0")} นาที`;
+}
 
 async function post<T = { ok: boolean; error?: string }>(body: object): Promise<T> {
   const r = await fetch("/api/ig", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -28,7 +35,9 @@ export default function IgPanel() {
   const [kw, setKw] = useState("");
   const [publicOnly, setPublicOnly] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
-  const [links, setLinks] = useState(""); // ลิงก์ตามตัวกรอง บรรทัดละลิงก์ — โชว์ในกล่อง caption link
+  const [links, setLinks] = useState("");
+  const [showSafe, setShowSafe] = useState(false);
+  const [, tick] = useState(0); // นับถอยหลังป้ายพักทุกวินาที // ลิงก์ตามตัวกรอง บรรทัดละลิงก์ — โชว์ในกล่อง caption link
 
   const loadStatus = useCallback(async () => {
     try { setSt(await (await fetch("/api/ig", { cache: "no-store" })).json()); } catch { /* ลองใหม่รอบหน้า */ }
@@ -58,6 +67,20 @@ export default function IgPanel() {
     const t = setInterval(() => { loadStatus(); if (running) loadPeople(); }, running ? 3000 : 15000);
     return () => clearInterval(t);
   }, [running, loadStatus, loadPeople]);
+
+  const resting = !!st?.safety.rest || st?.job?.status === "cooldown";
+  useEffect(() => {
+    if (!resting) return;
+    const t = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, [resting]);
+
+  /** บันทึกการตั้งค่าความปลอดภัย (ทุกครั้งที่เปลี่ยน) */
+  async function saveSafe(patch: Partial<IgSafetySettings>) {
+    setSt((s) => (s ? { ...s, safety: { ...s.safety, settings: { ...s.safety.settings, ...patch } } } : s));
+    await post({ action: "settings", settings: patch });
+    await loadStatus();
+  }
 
   /** คัดลอกลิงก์ทุกคนตามตัวกรองตอนนี้ (บรรทัดละลิงก์) ไปวางในโปรแกรม caption link */
   async function copyLinks() {
@@ -92,9 +115,11 @@ export default function IgPanel() {
   const toggle = (id: string) => setPicked((s) => { const x = new Set(s); if (x.has(id)) x.delete(id); else x.add(id); return x; });
   const chosen = found?.accounts.filter((a) => picked.has(a.id)) ?? [];
   const chosenTotal = chosen.reduce((s, a) => s + (a.followers ?? 0), 0);
-  const left = st ? Math.max(0, st.cap - st.today) : 0;
+  const remain = st ? Math.max(0, st.cap - st.today) : 0;
   const job = st?.job;
   const canResume = job && (job.status === "paused" || job.status === "cap" || job.status === "blocked");
+  const cooling = job?.status === "cooldown";
+  const sf = st?.safety;
 
   if (!st) return <div className="empty">กำลังโหลด…</div>;
 
@@ -106,8 +131,30 @@ export default function IgPanel() {
           : <span className="pill warn"><span className="dot" style={{ background: "var(--warning)" }} />{st.window ? "หน้าต่าง IG เปิดอยู่ — รอ login" : "ยังไม่เชื่อม IG"}</span>}
         <span className="ig-muted">วันนี้เก็บไปแล้ว <b className="num">{n(st.today)}</b> / {n(st.cap)} คน</span>
         <div className="ig-bar" style={{ width: 180 }}><i style={{ width: `${Math.min(100, (st.today / st.cap) * 100)}%` }} /></div>
+        {sf && <span className={`ig-chip${sf.cooldownUntil ? " bad" : sf.warnings7d ? " warn" : ""}`}>🛡 {sf.cooldownUntil ? `พักถึง ${thTime(sf.cooldownUntil)}` : sf.warnings7d ? `IG เตือน ${sf.warnings7d} ครั้งใน 7 วัน` : "ปลอดภัย"} · {sf.rampNote}</span>}
         <span className="spacer" />
+        <button className={`btn${showSafe ? " primary" : ""}`} onClick={() => setShowSafe((v) => !v)}>⚙ ตั้งค่าความปลอดภัย</button>
         <button className="btn" disabled={busy} onClick={() => act({ action: "login" })}>{st.window ? "สลับไปหน้าต่าง IG" : "เปิดหน้าต่าง IG"}</button>
+        {showSafe && sf && (
+          <div className="ig-safe">
+            <div>
+              <div className="ig-muted ig-small">เพดานสูงสุดที่ยอมให้ ({n(IG_CAP_MIN)}–{n(IG_CAP_MAX)})</div>
+              <div className="row">
+                <input type="range" min={IG_CAP_MIN} max={IG_CAP_MAX} step={IG_CAP_STEP} value={sf.settings.maxCap} onChange={(e) => saveSafe({ maxCap: Number(e.target.value) })} />
+                <b className="num">{n(sf.settings.maxCap)}</b> คน/วัน
+              </div>
+              <label className="ig-check"><input type="checkbox" checked={sf.settings.ramp} onChange={(e) => saveSafe({ ramp: e.target.checked })} /> ค่อย ๆ ขยับขึ้นเอง เริ่ม 1,500 → +{IG_CAP_STEP}/วัน ถ้าไม่โดนเตือน</label>
+              <div className="ig-muted ig-small">วันนี้ใช้เพดาน {n(st.cap)} คน · {sf.rampNote}</div>
+            </div>
+            <div>
+              <div className="ig-muted ig-small">ชุดกันโดนแบน</div>
+              <label className="ig-check"><input type="checkbox" checked={sf.settings.breaks} onChange={(e) => saveSafe({ breaks: e.target.checked })} /> พักยาว 3–8 นาที ทุก ๆ 150–250 คน</label>
+              <label className="ig-check"><input type="checkbox" checked={sf.settings.hours} onChange={(e) => saveSafe({ hours: e.target.checked })} /> ทำเฉพาะ 09:00–23:00</label>
+              <label className="ig-check"><input type="checkbox" checked={sf.settings.humanScroll} onChange={(e) => saveSafe({ humanScroll: e.target.checked })} /> เลื่อนจังหวะสุ่มเหมือนคนดู</label>
+              <div className="ig-muted ig-small">เปิดตลอด: IG เตือน → พัก 24 ชม. (กดทำต่อไม่ได้) · เตือน 2 ครั้งใน 7 วัน → ลดเพดานครึ่งหนึ่ง</div>
+            </div>
+          </div>
+        )}
       </div>
 
       {!st.loggedIn && (
@@ -152,10 +199,10 @@ export default function IgPanel() {
               <div className="row" style={{ marginTop: 10 }}>
                 <span className="ig-muted ig-small">
                   เลือก {chosen.length} ร้าน · รวมประมาณ {n(chosenTotal)} คน
-                  {chosenTotal > left && <> (เกินที่เหลือวันนี้ {n(left)} คน → ส่วนที่เหลือเก็บต่อพรุ่งนี้)</>}
+                  {chosenTotal > remain && <> (เกินที่เหลือวันนี้ {n(remain)} คน → ส่วนที่เหลือเก็บต่อพรุ่งนี้)</>}
                 </span>
                 <span className="spacer" />
-                <button className="btn primary" disabled={!chosen.length || busy || running} onClick={() => act({ action: "start", keyword: found.q, accounts: chosen })}>▶ เริ่มเก็บ</button>
+                <button className="btn primary" disabled={!chosen.length || busy || running || cooling || !!sf?.cooldownUntil} onClick={() => act({ action: "start", keyword: found.q, accounts: chosen })}>{sf?.cooldownUntil ? "🔒 พักหลัง IG เตือน" : "▶ เริ่มเก็บ"}</button>
               </div>
             )}
           </div>
@@ -187,12 +234,15 @@ export default function IgPanel() {
                   </div>
                 );
               })}
-              {job.message && <div className={job.status === "blocked" ? "ig-bad" : "ig-muted ig-small"}>{job.status === "blocked" ? "⛔ " : ""}{job.message}</div>}
-              {running && <div className="ig-muted ig-small" style={{ marginTop: 6 }}>เว้นจังหวะ 2–6 วินาทีต่อครั้ง เพื่อไม่ให้บัญชีโดนล็อก · ห้ามปิดหน้าต่าง IG</div>}
+              {running && sf?.rest?.kind === "break" && <div className="ig-rest">☕ พักสั้น ๆ ให้เหมือนคนใช้งานจริง — เก็บต่อเองใน {left(sf.rest.until)}</div>}
+              {running && sf?.rest?.kind === "hours" && <div className="ig-rest">🌙 นอกเวลา 09:00–23:00 — จะเริ่มเก็บต่อเองตอน {thTime(sf.rest.until)} (เปิดโปรแกรมและหน้าต่าง IG ค้างไว้ถ้าอยากให้เก็บต่อเอง)</div>}
+              {job.message && <div className={job.status === "blocked" || cooling ? "ig-bad" : "ig-muted ig-small"}>{job.status === "blocked" || cooling ? "⚠ " : ""}{job.message}{cooling && sf?.cooldownUntil ? ` · เหลืออีก ${left(sf.cooldownUntil)}` : ""}</div>}
+              {sf?.halvedNote && <div className="ig-warn">📉 {sf.halvedNote}</div>}
+              {running && !sf?.rest && <div className="ig-muted ig-small" style={{ marginTop: 6 }}>เว้นจังหวะ 2–6 วินาทีต่อครั้ง{sf?.toNextBreak != null ? ` · พักยาวรอบถัดไปอีกประมาณ ${n(sf.toNextBreak)} คน` : ""} · ห้ามปิดหน้าต่าง IG</div>}
               <div className="row" style={{ marginTop: 10 }}>
-                {running && <button className="btn" disabled={busy} onClick={() => act({ action: "pause" })}>⏸ หยุดชั่วคราว</button>}
-                {canResume && <button className="btn primary" disabled={busy} onClick={() => act({ action: "resume" })}>▶ ทำต่อจากเดิม</button>}
-                {(running || canResume) && <button className="btn danger" disabled={busy} onClick={() => act({ action: "cancel" })}>■ ยกเลิก</button>}
+                {(running || cooling) && <button className="btn" disabled={busy} onClick={() => act({ action: "pause" })}>⏸ หยุดชั่วคราว</button>}
+                {canResume && <button className="btn primary" disabled={busy || !!sf?.cooldownUntil} title={sf?.cooldownUntil ? "ล็อกไว้จนพักครบ 24 ชั่วโมง" : ""} onClick={() => act({ action: "resume" })}>{sf?.cooldownUntil ? `🔒 ทำต่อได้หลัง ${thTime(sf.cooldownUntil)}` : "▶ ทำต่อจากเดิม"}</button>}
+                {(running || canResume || cooling) && <button className="btn danger" disabled={busy} onClick={() => act({ action: "cancel" })}>■ ยกเลิก</button>}
               </div>
             </div>
           )}

@@ -1,6 +1,42 @@
 /** แท็บ "เก็บรายชื่อ IG" — รูปข้อมูลที่ใช้ร่วมกันระหว่างหน้าเว็บกับเซิร์ฟเวอร์ */
 
-export const IG_DAILY_CAP = 1000;
+/** เพดานต่อวัน — ผู้ใช้ตั้งเพดานสูงสุดได้ 500–3,000 · เริ่มที่ 1,500 แล้วขยับขึ้นเองทีละ 250/วันถ้า IG ไม่เตือน */
+export const IG_CAP_MIN = 500;
+export const IG_CAP_MAX = 3000;
+export const IG_CAP_START = 1500;
+export const IG_CAP_STEP = 250;
+
+export interface IgSafetySettings {
+  maxCap: number;       // เพดานสูงสุดที่ยอมให้
+  ramp: boolean;        // ค่อย ๆ ขยับเพดานขึ้นเอง
+  breaks: boolean;      // พักยาว 3–8 นาที ทุก ๆ 150–250 คน
+  hours: boolean;       // ทำเฉพาะ 09:00–23:00
+  humanScroll: boolean; // จังหวะเลื่อนสุ่มเหมือนคนดู
+}
+
+/** ที่เก็บในไฟล์ data/ig.json */
+export interface IgSafetyState {
+  settings: IgSafetySettings;
+  capToday: number;          // เพดานของวันนี้ (ตอนเปิดขยับเพดานเอง)
+  capDay: string | null;     // วันที่ (เวลาไทย) ที่คำนวณ capToday ล่าสุด
+  warnings: string[];        // เวลาที่ IG เตือนแต่ละครั้ง (ISO)
+  cooldownUntil: string | null; // ล็อกพักหลังโดนเตือนถึงเวลานี้
+  rest: { kind: "break" | "hours"; until: string } | null; // กำลังพักอยู่
+  sinceBreak: number;        // เก็บไปกี่คนแล้วนับจากพักยาวครั้งก่อน
+  nextBreakAt: number;       // ครบกี่คนแล้วพักยาว (สุ่ม 150–250)
+  halvedNote: string | null; // ข้อความตอนลดเพดานครึ่งหนึ่ง (โชว์ 7 วัน)
+}
+
+/** สิ่งที่หน้าเว็บได้เห็น */
+export interface IgSafetyView {
+  settings: IgSafetySettings;
+  warnings7d: number;
+  cooldownUntil: string | null;
+  rest: IgSafetyState["rest"];
+  toNextBreak: number | null;
+  rampNote: string;
+  halvedNote: string | null;
+}
 
 /** ร้าน/บัญชีที่ค้นเจอจากคำค้น */
 export interface IgAccount {
@@ -23,7 +59,7 @@ export interface IgPerson {
   firstSeen: string;     // ISO
 }
 
-export type JobStatus = "running" | "paused" | "cap" | "blocked" | "done" | "cancelled";
+export type JobStatus = "running" | "paused" | "cap" | "blocked" | "cooldown" | "done" | "cancelled";
 
 export interface JobSource {
   id: string;
@@ -54,6 +90,7 @@ export interface IgStatus {
   cap: number;
   job: IgJob | null;
   people: number;
+  safety: IgSafetyView;
 }
 
 export const profileUrl = (username: string) => `https://www.instagram.com/${username}/`;

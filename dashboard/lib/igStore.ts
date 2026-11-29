@@ -1,7 +1,8 @@
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
-import type { IgJob, IgPerson } from "./igTypes";
+import type { IgJob, IgPerson, IgSafetyState } from "./igTypes";
+import { normalizeSafety } from "./igSafety";
 
 /** ไฟล์เก็บรายชื่อ IG สะสม — data/ig.json (โฟลเดอร์ data ไม่ขึ้น git) */
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -12,9 +13,10 @@ export interface IgDb {
   people: Record<string, IgPerson>;
   daily: Record<string, number>; // วันที่ (เวลาไทย) → จำนวนคนที่ดึงมาวันนั้น
   job: IgJob | null;              // งานล่าสุด (ทำต่อได้)
+  safety: IgSafetyState;          // เพดาน/การพัก/ประวัติ IG เตือน
 }
 
-const empty = (): IgDb => ({ version: 1, people: {}, daily: {}, job: null });
+const empty = (): IgDb => ({ version: 1, people: {}, daily: {}, job: null, safety: normalizeSafety(undefined) });
 
 let queue: Promise<unknown> = Promise.resolve();
 function serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -25,7 +27,8 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
 
 export async function readIg(): Promise<IgDb> {
   try {
-    return { ...empty(), ...(JSON.parse(await fs.readFile(FILE, "utf8")) as IgDb) };
+    const raw = JSON.parse(await fs.readFile(FILE, "utf8")) as Partial<IgDb>;
+    return { ...empty(), ...raw, safety: normalizeSafety(raw.safety) };
   } catch {
     return empty();
   }

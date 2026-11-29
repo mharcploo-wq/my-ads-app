@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { isLocalRequest } from "@/lib/creator";
 import { control, igStatus, openLoginWindow, resume, searchAccounts, startJob } from "@/lib/igCollector";
-import type { IgAccount } from "@/lib/igTypes";
+import type { IgAccount, IgSafetySettings } from "@/lib/igTypes";
+import { updateIg } from "@/lib/igStore";
+import { applySettings } from "@/lib/igSafety";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +17,8 @@ type Body =
   | { action: "login" }
   | { action: "search"; q: string }
   | { action: "start"; keyword: string; accounts: IgAccount[] }
-  | { action: "resume" | "pause" | "cancel" };
+  | { action: "resume" | "pause" | "cancel" }
+  | { action: "settings"; settings: Partial<IgSafetySettings> };
 
 export async function POST(req: Request) {
   if (!isLocalRequest(req)) return NextResponse.json({ ok: false, error: "ใช้ได้จากเครื่องนี้เท่านั้น" }, { status: 403 });
@@ -39,6 +42,9 @@ export async function POST(req: Request) {
     case "pause":
     case "cancel":
       await control(b.action);
+      return NextResponse.json({ ok: true });
+    case "settings":
+      await updateIg((db) => applySettings(db.safety, b.settings ?? {}));
       return NextResponse.json({ ok: true });
     default:
       return NextResponse.json({ ok: false, error: "ไม่รู้จักคำสั่ง" }, { status: 400 });

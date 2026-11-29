@@ -2,13 +2,16 @@ import "server-only";
 import path from "path";
 import type { BrowserContext, Page, Response } from "playwright-core";
 import { mergePeople, readIg, thaiDay, updateIg, type IncomingUser } from "./igStore";
-import { IG_DAILY_CAP, type IgAccount, type IgJob, type IgStatus } from "./igTypes";
+import type { IgAccount, IgJob, IgStatus } from "./igTypes";
+import type { IgDb } from "./igStore";
+import { addWarning, countForBreak, effectiveCap, inCooldown, inHours, nextOpen, rollDay, safetyView } from "./igSafety";
 
 /** เก็บรายชื่อผู้ติดตาม IG ผ่านหน้าต่าง Chrome แยก (โปรไฟล์ของโปรแกรมเอง ไม่ใช่ Chrome ของผู้ใช้)
  *  - ผู้ใช้ login เองในหน้าต่างนั้น โปรแกรมไม่เห็น/ไม่เก็บรหัสผ่าน (Chrome จำการ login ไว้ในโฟลเดอร์ data/ig-profile)
  *  - ทำแบบคนใช้จริง: พิมพ์ในช่องค้นหา → เปิดหน้าร้าน → กด "ผู้ติดตาม" → เลื่อนลงช้า ๆ
  *    แล้วอ่านรายชื่อที่หน้าเว็บ IG โหลดมาเอง (ไม่ยิงคำขอเอง — ทดสอบ 29/11/69: ยิงเองโดน 429/404 ส่วนหน้าเว็บโหลดปกติ)
- *  - เว้นจังหวะสุ่ม 2–6 วิ · เพดานต่อวัน · IG เตือนเมื่อไรหยุดทันที */
+ *  - เว้นจังหวะสุ่ม 2–6 วิ · เพดานต่อวัน (ขยับขึ้นเอง) · พักยาวเป็นรอบ · ทำเฉพาะ 09:00–23:00
+ *  - IG เตือนเมื่อไร → ล็อกพัก 24 ชม. (กดทำต่อไม่ได้) · เตือน 2 ครั้งใน 7 วัน → ลดเพดานครึ่งหนึ่ง (ดู igSafety.ts) */
 
 const PROFILE_DIR = path.join(process.cwd(), "data", "ig-profile");
 const HOME = "https://www.instagram.com/";
@@ -31,7 +34,11 @@ const s = (v: unknown) => (typeof v === "string" ? v : "");
 const toUser = (u: Raw): IncomingUser => ({ username: s(u.username), fullName: s(u.full_name), isPrivate: !!u.is_private, isVerified: !!u.is_verified });
 
 const BLOCKED_RE = /Please wait a few minutes|feedback_required|checkpoint_required|challenge_required|rate_limit/i;
-const MSG_BLOCKED = 'IG ขึ้นข้อความ "โปรดลองใหม่ภายหลัง" หรือขอยืนยันตัวตน — หยุดเก็บเพื่อป้องกันบัญชีโดนล็อก ให้เปิดหน้าต่าง IG ดูว่า IG ขออะไร แล้วรออย่างน้อย 24 ชั่วโมงค่อยกด "ทำต่อ"';
+const MSG_BLOCKED = 'IG ขึ้นข้อความ "โปรดลองใหม่ภายหลัง" หรือขอยืนยันตัวตน — หยุดเก็บเพื่อป้องกันบัญชีโดนล็อก ให้เปิดหน้าต่าง IG ดูว่า IG ขออะไร';
+const thTime = (iso: string) => new Date(iso).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const msgCooldown = (until: string) => `IG ขอให้ช้าลง — พักเก็บ 24 ชั่วโมง ถึง ${thTime(until)} แล้วจะเก็บต่อเอง (ระหว่างนี้อย่าใช้บัญชีนี้ทำอะไรหนัก ๆ)`;
+/** เพดานวันนี้ (คำนวณวันใหม่ในหน่วยความจำ ไม่บันทึก) */
+const capOf = (db: IgDb) => { rollDay(db.safety, db.daily); return effectiveCap(db.safety); };
 const MSG_CLOSED = "หน้าต่าง IG ถูกปิด — กด “เปิดหน้าต่าง IG” แล้วกด “ทำต่อ”";
 
 /* ---------------- หน้าต่าง Chrome ---------------- */
@@ -107,6 +114,7 @@ async function loginId(): Promise<string | null> {
 
 export async function igStatus(): Promise<IgStatus> {
   const db = await readIg();
+  const cap = capOf(db);
   const uid = await loginId();
   const name = uid && gc.__igUser?.id === uid ? gc.__igUser.username : null;
   return {
@@ -114,11 +122,24 @@ export async function igStatus(): Promise<IgStatus> {
     loggedIn: !!uid,
     username: uid ? name ?? `ผู้ใช้ ${uid}` : null,
     today: db.daily[thaiDay()] ?? 0,
-    cap: IG_DAILY_CAP,
-    // โปรแกรมถูกปิดระหว่างเก็บ → งานค้างสถานะ "กำลังเก็บ" แต่ไม่มีอะไรทำงานอยู่จริง
-    job: db.job && db.job.status === "running" && !gc.__igLoop ? { ...db.job, status: "paused", message: "งานหยุดค้างไว้ (โปรแกรมถูกปิด) — กด “ทำต่อ” เพื่อเก็บต่อจากเดิม" } : db.job,
+    cap,
+    job: jobView(db),
     people: Object.keys(db.people).length,
+    safety: safetyView(db.safety),
   };
+}
+
+function jobView(db: IgDb): IgJob | null {
+  const job = db.job;
+  if (!job || gc.__igLoop) return job;
+  // โปรแกรมถูกปิดระหว่างเก็บ → งานค้างสถานะ "กำลังเก็บ" แต่ไม่มีอะไรทำงานอยู่จริง
+  if (job.status === "running") return { ...job, status: "paused", message: "งานหยุดค้างไว้ (โปรแกรมถูกปิด) — กด “ทำต่อ” เพื่อเก็บต่อจากเดิม" };
+  // พักหลัง IG เตือนแต่ไม่มีอะไรรออยู่ (โปรแกรมถูกปิด/กดหยุด) → โชว์ปุ่มทำต่อแบบล็อกจนครบเวลา
+  if (job.status === "cooldown")
+    return inCooldown(db.safety)
+      ? { ...job, status: "blocked", message: msgCooldown(db.safety.cooldownUntil!).replace("แล้วจะเก็บต่อเอง", "แล้วกด “ทำต่อ”") }
+      : { ...job, status: "paused", message: "พักครบ 24 ชั่วโมงแล้ว — กด “ทำต่อ” เพื่อเก็บต่อจากเดิม" };
+  return job;
 }
 
 /* ---------------- อ่านข้อมูลที่หน้าเว็บโหลด ---------------- */
@@ -252,6 +273,8 @@ export async function searchAccounts(q: string): Promise<{ ok: true; accounts: I
 export async function startJob(keyword: string, picked: IgAccount[]): Promise<{ ok: true } | { ok: false; error: string }> {
   if (gc.__igLoop) return { ok: false, error: "กำลังเก็บรายชื่ออยู่แล้ว" };
   if (!picked.length) return { ok: false, error: "ยังไม่ได้ติ๊กเลือกร้าน" };
+  const s0 = (await readIg()).safety;
+  if (inCooldown(s0)) return { ok: false, error: `ยังอยู่ในช่วงพักหลัง IG เตือน — เริ่มเก็บได้หลัง ${thTime(s0.cooldownUntil!)}` };
   const now = new Date().toISOString();
   const job: IgJob = {
     id: `job-${Date.now()}`,
@@ -271,6 +294,7 @@ export async function resume(): Promise<{ ok: true } | { ok: false; error: strin
   if (gc.__igBusy) return { ok: false, error: "กำลังค้นหาอยู่ รอสักครู่" };
   const db = await readIg();
   if (!db.job || db.job.status === "done" || db.job.status === "cancelled") return { ok: false, error: "ไม่มีงานค้างให้ทำต่อ" };
+  if (inCooldown(db.safety)) return { ok: false, error: `ยังอยู่ในช่วงพักหลัง IG เตือน — ทำต่อได้หลัง ${thTime(db.safety.cooldownUntil!)}` };
   if (!(await igPage(false).catch(() => null)) || !(await loginId())) return { ok: false, error: "ยังไม่ได้ login IG — กด “เปิดหน้าต่าง IG” แล้ว login ก่อน" };
   gc.__igCtl = "run";
   gc.__igLoop = true;
@@ -301,6 +325,15 @@ async function setStatus(status: IgJob["status"], message?: string) {
   });
 }
 
+/** พักยาว/รอนอกเวลา — บันทึกให้หน้าเว็บนับถอยหลัง · คืน false ถ้าผู้ใช้กดหยุด */
+async function rest(kind: "break" | "hours", ms: number): Promise<boolean> {
+  const until = new Date(Date.now() + ms).toISOString();
+  await updateIg((d) => { d.safety.rest = { kind, until }; });
+  const ok = await wait(ms);
+  await updateIg((d) => { d.safety.rest = null; });
+  return ok;
+}
+
 /** รอแบบเช็กปุ่มหยุด/ยกเลิกทุกครึ่งวิ */
 async function wait(ms: number): Promise<boolean> {
   const end = Date.now() + ms;
@@ -327,14 +360,33 @@ async function loop() {
     if (!job) return;
     const src = job.sources.find((x) => !x.finished);
     if (!src) return setStatus("done", "เก็บครบทุกร้านที่เลือกแล้ว");
-    if ((db.daily[thaiDay()] ?? 0) >= IG_DAILY_CAP)
-      return setStatus("cap", `ครบเพดานวันนี้ ${IG_DAILY_CAP.toLocaleString()} คนแล้ว — พรุ่งนี้กด “ทำต่อ” เพื่อเก็บต่อจากเดิม`);
+    await updateIg((d) => rollDay(d.safety, d.daily)); // วันใหม่ → ขยับเพดาน
+
+    // IG เพิ่งเตือน → พักจนครบเวลา แล้วเก็บต่อเอง (ระหว่างนี้กดทำต่อไม่ได้)
+    if (inCooldown(db.safety)) {
+      await setStatus("cooldown", msgCooldown(db.safety.cooldownUntil!));
+      if (await wait(Date.parse(db.safety.cooldownUntil!) - Date.now() + 1000)) await setStatus("running");
+      continue;
+    }
+    // นอกเวลา 09:00–23:00 → รอถึง 09:00
+    if (db.safety.settings.hours && !inHours()) {
+      await rest("hours", nextOpen().getTime() - Date.now());
+      continue;
+    }
+    const cap = capOf(db);
+    if ((db.daily[thaiDay()] ?? 0) >= cap)
+      return setStatus("cap", `ครบเพดานวันนี้ ${cap.toLocaleString()} คนแล้ว — พรุ่งนี้กด “ทำต่อ” เพื่อเก็บต่อจากเดิม`);
     const page = await igPage(false).catch(() => null);
     if (!page) return setStatus("paused", MSG_CLOSED);
 
     const r = await collectSource(page, src.id, src.username, job.keyword);
-    if (r === "stopped" || r === "cap") continue; // วนกลับไปบันทึกสถานะ/เช็กเพดานด้านบน
-    if (r === "blocked") return setStatus("blocked", MSG_BLOCKED);
+    if (r === "stopped" || r === "cap" || r === "rest") continue; // วนกลับไปบันทึกสถานะ/เช็กเพดาน/ช่วงเวลาด้านบน
+    if (r === "blocked") {
+      // นับเป็นการเตือน 1 ครั้ง → ล็อกพัก 24 ชม. (ครั้งที่ 2 ใน 7 วันลดเพดานครึ่งหนึ่ง) แล้ววนกลับไปรอด้านบน
+      const until = await updateIg((d) => { addWarning(d.safety); return d.safety.cooldownUntil!; });
+      await setStatus("cooldown", `${MSG_BLOCKED} · ${msgCooldown(until)}`);
+      continue;
+    }
     await updateIg((d) => {
       const x = d.job?.sources.find((y) => y.id === src.id);
       if (!x) return;
@@ -346,9 +398,25 @@ async function loop() {
   }
 }
 
+/** เลื่อนแบบคนดูรายชื่อ: เลื่อนทีละ 2–4 จังหวะ · บางทีหยุดอ่านนาน · บางทีเลื่อนย้อนขึ้นนิดหน่อย */
+async function humanScroll(page: Page): Promise<boolean> {
+  if (Math.random() < 0.12 && !(await wait(rand(8000, 15000)))) return false; // หยุดอ่านนาน
+  const steps = Math.round(rand(2, 4));
+  for (let i = 0; i < steps; i++) {
+    await page.mouse.wheel(0, Math.round(rand(500, 1100)));
+    await sleep(rand(250, 900));
+  }
+  if (Math.random() < 0.15) { // เลื่อนย้อนขึ้นดูนิดหนึ่ง แล้วลงต่อ
+    await page.mouse.wheel(0, -Math.round(rand(200, 500)));
+    await sleep(rand(600, 1500));
+    await page.mouse.wheel(0, Math.round(rand(400, 800)));
+  }
+  return gc.__igCtl === "run";
+}
+
 /** เปิดหน้าร้าน → กด "ผู้ติดตาม" → เลื่อนรายชื่อลงทีละหน้า อ่านรายชื่อที่ IG โหลดมา
  *  ทำต่อจากเดิม = เลื่อนผ่านหน้าที่เคยเก็บแล้ว (คนที่เคยเก็บจากร้านนี้ไม่นับซ้ำ)
- *  คืน "done" | "stopped" | "blocked" | "cap" | ข้อความเหตุผลที่จบร้านนี้ */
+ *  คืน "done" | "stopped" | "blocked" | "cap" | "rest" (นอกเวลา) | ข้อความเหตุผลที่จบร้านนี้ */
 async function collectSource(page: Page, id: string, username: string, keyword: string): Promise<string> {
   const isList = (u: string) => u.includes(`/friendships/${id}/followers/`);
   return capture(page, isList, async (got) => {
@@ -378,7 +446,7 @@ async function collectSource(page: Page, id: string, username: string, keyword: 
         if (++idle >= 3) return "IG ไม่ส่งรายชื่อเพิ่มแล้ว";
       } else idle = 0;
 
-      let more = true;
+      let more = true, breakMs = 0;
       for (const r of fresh) {
         if (r.status === 429 || BLOCKED_RE.test(r.text)) return "blocked";
         let j: { users?: Raw[]; has_more?: boolean; next_max_id?: string };
@@ -393,6 +461,7 @@ async function collectSource(page: Page, id: string, username: string, keyword: 
           const newHere = users.filter((u) => !d.people[u.username]?.sources.includes(x.username));
           job.newPeople += mergePeople(d, newHere, x.username, job.keyword || keyword);
           x.got += newHere.length;
+          breakMs = Math.max(breakMs, countForBreak(d.safety, newHere.length));
           x.cursor = j.next_max_id ?? null;
           job.updatedAt = new Date().toISOString();
         });
@@ -400,14 +469,19 @@ async function collectSource(page: Page, id: string, username: string, keyword: 
       if (fresh.length && !more) return "done";
 
       if (stopReason()) return "stopped";
-      if (((await readIg()).daily[thaiDay()] ?? 0) >= IG_DAILY_CAP) return "cap";
+      const db = await readIg();
+      if ((db.daily[thaiDay()] ?? 0) >= capOf(db)) return "cap";
+      // ครบรอบ 150–250 คน → พักยาว 3–8 นาที (ค้างหน้ารายชื่อไว้เหมือนคนวางมือถือ)
+      if (breakMs && !(await rest("break", breakMs))) return "stopped";
+      if (db.safety.settings.hours && !inHours()) return "rest";
 
       // เว้นจังหวะแบบคน แล้วเลื่อนรายชื่อในหน้าต่างผู้ติดตามลง
       if (!(await wait(rand(2000, 6000)))) return "stopped";
       const box = await page.locator('div[role="dialog"]').first().boundingBox().catch(() => null);
       if (!box) return "หน้าต่างรายชื่อผู้ติดตามถูกปิด";
-      await page.mouse.move(box.x + box.width / 2 + rand(-40, 40), box.y + box.height * rand(0.55, 0.8));
-      await page.mouse.wheel(0, Math.round(rand(1800, 3200)));
+      await page.mouse.move(box.x + box.width / 2 + rand(-40, 40), box.y + box.height * rand(0.55, 0.8), { steps: Math.round(rand(4, 12)) });
+      if (!db.safety.settings.humanScroll) await page.mouse.wheel(0, Math.round(rand(1800, 3200)));
+      else if (!(await humanScroll(page))) return "stopped";
     }
   });
 }
