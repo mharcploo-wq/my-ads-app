@@ -172,13 +172,20 @@ const PAGE_METRICS: [string, string][] = [
   ["page_post_engagements", "การมีส่วนร่วมกับโพสต์"],
   ["page_daily_follows_unique", "ผู้ติดตามใหม่"],
 ];
-async function pullPageStats(base: string, pageToken: string, page: string, y: string): Promise<Block<{ rows: PageStat[]; note: string }>> {
+async function pullPageStats(base: string, token: string, pageToken: string, page: string, y: string): Promise<Block<{ rows: PageStat[]; note: string }>> {
   const r = await get(`${base}/${page}/insights?${qs({
     metric: PAGE_METRICS.map((m) => m[0]).join(","), period: "day", since: shiftDay(y, -7), until: shiftDay(y, 2), access_token: pageToken,
   })}`);
   if (!r.ok) return fail(`อ่านสถิติเพจไม่ได้: ${errMsg(r.body)}`);
   const data = (r.body.data ?? []) as Json[];
-  if (!data.length) return fail("Meta ไม่ส่งตัวเลขสถิติของเพจนี้กลับมา");
+  if (!data.length) {
+    // token ไม่มีสิทธิ์ read_insights → Meta ตอบ 200 แต่ data ว่าง (ไม่ส่ง error) · เช็กสิทธิ์จริงก่อนบอกผู้ใช้ (29/11 พอร์ต Gift-Shi)
+    const perm = await get(`${base}/me/permissions?${qs({ permission: "read_insights", access_token: token })}`);
+    const granted = perm.ok && ((perm.body.data ?? []) as Json[]).some((x) => x.permission === "read_insights" && x.status === "granted");
+    if (perm.ok && !granted)
+      return fail("Meta ไม่ส่งสถิติเพจ เพราะ token ของพอร์ตนี้ไม่มีสิทธิ์ read_insights — ออก token ใหม่ที่ติ๊ก read_insights (และ pages_read_user_content ถ้าอยากจัดอันดับโพสต์) แล้ววางแทน token เดิมที่แท็บ ＋ สร้างโฆษณา → ตั้งค่า Agent");
+    return fail("Meta ไม่ส่งตัวเลขสถิติของเพจนี้กลับมา");
+  }
   // ค่ารายวันของเพจ: end_time = เที่ยงคืนเวลาแปซิฟิกของวันถัดไป → ลบ 1 วันได้วันของค่านั้น
   const rows = PAGE_METRICS.map(([key, label]): PageStat => {
     const vals = new Map<string, number>();
@@ -270,7 +277,7 @@ async function pullSection(src: { account: string; page: string; token: string }
     acc.ok ? pullAds(base, token, account, y) : Promise.resolve(fail(`อ่านบัญชีโฆษณาไม่ได้: ${errMsg(acc.body)}`)),
     acc.ok ? pullAdPicks(base, token, account, y) : Promise.resolve(fail(`อ่านบัญชีโฆษณาไม่ได้: ${errMsg(acc.body)}`)),
     pageErr ? Promise.resolve(fail(pageErr)) : pullPosts(base, pageToken, page, y, tz),
-    pageErr ? Promise.resolve(fail(pageErr)) : pullPageStats(base, pageToken, page, y),
+    pageErr ? Promise.resolve(fail(pageErr)) : pullPageStats(base, token, pageToken, page, y),
     pg.ok ? pullInstagram(base, token, igAcc, y, tz) : Promise.resolve(fail(`ดึงข้อมูล Instagram ไม่ได้: ${errMsg(pg.body)}`)),
   ]);
   // ตัดฟิลด์ภายใน (worstZero) ออกก่อนส่งให้หน้าเว็บ
