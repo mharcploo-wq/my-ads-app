@@ -149,6 +149,7 @@ function HitRow({ h, on, lock, onToggle }: { h: KeywordHit; on: boolean; lock: b
         <b>{h.name}</b>
         {h.verdict === "yes" && <span className="pill ok comp-pill">✅ น่าจะคู่แข่ง</span>}
         {h.verdict === "no" && <span className="pill comp-pill">⚪ ไม่เกี่ยว</span>}
+        {h.seen && <span className="pill comp-pill comp-seen" title="เพจนี้อยู่ในรอบก่อนที่ล้างไปแล้ว — เพจใหม่เรียงขึ้นก่อน">↺ เคยเจอรอบก่อน</span>}
         <span className="muted comp-small"> · {h.ads} แอด · จาก &quot;{h.keyword}&quot;</span>
         {h.why && <span className="comp-sample comp-why">Claude: {h.why}</span>}
         {h.sample && <span className="comp-sample">{h.sample}</span>}
@@ -370,6 +371,7 @@ function Summary({ s, onSummary }: { s: CompetitorsState; onSummary: () => void 
       </div>
       )}
       {s.summary?.note && <p className="comp-note">{s.summary.note}</p>}
+      {s.summary?.better && <div className="comp-better">🆕 ดีกว่ารอบก่อน: {s.summary.better}</div>}
       {s.summary && s.summary.angles.length > 0 && (
         <>
           <h3 className="comp-h3-gap">{s.summary.angles.length} มุมที่ยังไม่มีใครเล่น</h3>
@@ -591,6 +593,7 @@ function CopyIdeas({ s, onRun, onImages, onVideos }: { s: CompetitorsState; onRu
           )}
           {c.reach && <div className="comp-reach">รวมคนไทยที่สนใจอย่างน้อย 1 อย่าง {fmtSize(c.reach.lower, c.reach.upper)}</div>}
           {c.searchError && <div className="comp-warn">⚠ {c.searchError}</div>}
+          {c.better && <div className="comp-better">🆕 ดีกว่ารอบก่อน: {c.better}</div>}
           {(c.why || c.missed.length > 0) && (
             <div className="muted comp-small comp-copy-why">
               {c.why && <>ทำไม: {c.why}</>}{c.why && c.missed.length > 0 && " · "}
@@ -726,10 +729,11 @@ function PerCompetitor({ s, disabled, onState }: { s: CompetitorsState; disabled
 
 /* ---------------- หัวหน้า: 🔄 รีเฟรช + 🗑 ล้างข้อมูล ---------------- */
 
-/** ทุกอย่างที่ปุ่ม 🗑 จะลบ (ทุกอย่างยกเว้นธุรกิจของเรา · ผู้ใช้สั่ง 29/11) — ใช้ทั้งเปิด/ปิดปุ่ม และบอกในกล่องยืนยัน */
+/** ทุกอย่างที่ปุ่ม 🗑 จะลบ (ทุกอย่างในหน้า รวมธุรกิจของเรา · ผู้ใช้สั่ง 29/11 รอบ 2) — ใช้ทั้งเปิด/ปิดปุ่ม และบอกในกล่องยืนยัน */
 function clearItemsOf(s: CompetitorsState) {
   const scans = Object.values(s.scans);
   const parts = [
+    s.business.trim() ? "ธุรกิจของเรา" : "",
     s.competitors.length ? `รายชื่อคู่แข่ง ${s.competitors.length} เจ้า` : "",
     s.keywords.length ? `คำค้น ${s.keywords.length} คำ` : "",
     scans.length ? `ผลสแกนแอด ${scans.length} เจ้า (${scans.reduce((n, x) => n + x.ads.length, 0)} แอด · รวมที่วางเอง)` : "",
@@ -744,17 +748,21 @@ function clearItemsOf(s: CompetitorsState) {
   return parts.filter(Boolean);
 }
 
-function TopTools({ s, saving, onRefresh, onClear }: { s: CompetitorsState | null; saving: boolean; onRefresh: () => void; onClear: () => Promise<boolean> }) {
+function TopTools({ s, saving, onRefresh, onClear }: { s: CompetitorsState | null; saving: boolean; onRefresh: () => void; onClear: (forget: boolean) => Promise<boolean> }) {
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [forget, setForget] = useState(false);
   const items = s ? clearItemsOf(s) : [];
+  const past = s?.pastRounds ?? 0;
+  // มีของให้ Claude จำไหม (ตรงกับ pastOf ใน lib) — มีแค่ธุรกิจ = ไม่มีรอบให้จำ
+  const memo = !!s && (s.competitors.length > 0 || s.keywords.length > 0 || !!s.summary?.angles.length || !!s.copy?.sets.length || s.hits.some((h) => h.verdict === "yes"));
   const off = !s || !!s.running || saving;
   const why = s?.running ? `${s.running.step} — รอให้เสร็จก่อน` : undefined;
   const clear = async () => {
     setBusy(true);
-    const ok = await onClear();
+    const ok = await onClear(forget);
     setBusy(false);
-    if (ok) setAsk(false);
+    if (ok) { setAsk(false); setForget(false); }
   };
   return (
     <>
@@ -762,8 +770,8 @@ function TopTools({ s, saving, onRefresh, onClear }: { s: CompetitorsState | nul
         title={why ?? "สแกน Ad Library ใหม่ทุกเจ้า + ค้นคำค้นใหม่ แล้วให้ Claude สรุปใหม่ (เสียค่า Claude 1 ครั้ง)"}>
         {s?.running?.kind === "scan" ? "⏳ กำลังรีเฟรช…" : "🔄 รีเฟรชข้อมูล"}
       </button>
-      <button className="btn danger" disabled={off || !items.length} onClick={() => setAsk(true)}
-        title={why ?? (items.length ? "ล้างทุกอย่างในหน้านี้ ยกเว้นธุรกิจของเรา" : "ยังไม่มีข้อมูลให้ล้าง")}>
+      <button className="btn danger" disabled={off || (!items.length && !past)} onClick={() => setAsk(true)}
+        title={why ?? (items.length ? "ล้างทุกอย่างในหน้านี้ · Claude จำรอบเดิมไว้ไม่ให้ซ้ำ" : past ? "หน้าว่างแล้ว · กดเพื่อลืมของรอบก่อน" : "ยังไม่มีข้อมูลให้ล้าง")}>
         🗑 ล้างข้อมูล
       </button>
       {ask && s && createPortal(
@@ -775,12 +783,24 @@ function TopTools({ s, saving, onRefresh, onClear }: { s: CompetitorsState | nul
             </div>
             <div className="comp-clear-list">
               <b>จะลบ</b>
-              <ul>{items.map((t) => <li key={t}>{t}</li>)}</ul>
+              <ul>{items.length ? items.map((t) => <li key={t}>{t}</li>) : <li className="muted">หน้านี้ว่างอยู่แล้ว</li>}</ul>
               <b>เก็บไว้เหมือนเดิม</b>
               <ul>
-                <li>ธุรกิจของเรา</li>
                 <li>คีย์ + รุ่น Claude (แท็บเชื่อมต่อ API)</li>
               </ul>
+            </div>
+            <div className="comp-clear-memory">
+              {forget
+                ? <>🧹 จะลืมของเดิมทั้งหมดด้วย — รอบหน้า Claude เริ่มใหม่หมด ไม่มีตัวเทียบ</>
+                : memo || past
+                  ? <>🧠 Claude จะจำ{memo ? "รอบนี้" : ""}{memo && past ? " + " : ""}{past ? `รอบก่อน ${past} รอบ` : ""} (เก็บสูงสุด 3 รอบล่าสุด) — รอบหน้าห้ามซ้ำคำค้น มุม คำโฆษณา ภาพ/คลิปเดิม และต้องบอกว่าดีกว่าเดิมตรงไหน</>
+                  : <>ℹ หน้านี้ยังไม่มีคำค้น คู่แข่ง สรุป หรือคำโฆษณาให้ Claude จำ</>}
+              {" "}
+              {(past > 0 || memo) && (
+                <button type="button" className="comp-link" onClick={() => setForget(!forget)} disabled={busy}>
+                  {forget ? "ไม่ลืม จำไว้เหมือนเดิม" : "ลืมของเดิม"}
+                </button>
+              )}
             </div>
             <div className="comp-warn">⚠ ในหน้านี้กู้คืนเองไม่ได้ — แอปเก็บสำเนาก่อนล้างไว้ในเครื่อง (3 ชุดล่าสุด) ถ้ากดพลาดกู้คืนจากสำเนาได้ (data/competitors.backup-…)</div>
             <div className="comp-clear-btns">
@@ -840,7 +860,7 @@ export default function CompetitorsPage() {
           </div>
           <span className="spacer" />
           <div className="comp-top-tools">
-            <TopTools s={s} saving={saving} onRefresh={() => act("/api/competitors/scan")} onClear={() => act("/api/competitors/clear")} />
+            <TopTools s={s} saving={saving} onRefresh={() => act("/api/competitors/scan")} onClear={(forget) => act("/api/competitors/clear", { forget })} />
             <a className="btn" href="/">กลับ Ads Control</a>
           </div>
         </div>

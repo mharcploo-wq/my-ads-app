@@ -54,6 +54,8 @@ export interface KeywordHit {
   /** ข้อความแอดของเพจนี้จากผลค้นคำค้น (ไม่เกิน 3 แอด) — Claude ขั้น ④⑤ อ่านเฉพาะเพจที่ได้ป้าย ✅
    *  เก็บในไฟล์เท่านั้น ไม่ส่งให้หน้าเว็บ (หน้าเว็บดู othersReady แทน) */
   texts?: HitText[];
+  /** เพจนี้เคยอยู่ในรอบก่อนที่ถูกล้าง (คู่แข่ง หรือเพจ ✅) — แอปติดตอนส่งให้หน้าเว็บ ไม่เก็บในไฟล์ */
+  seen?: boolean;
 }
 export interface HitText { text: string; start: string | null; cta: string | null }
 
@@ -75,6 +77,19 @@ export interface CompetitorSummary {
   angles: Angle[];
   note: string;               // ข้อสังเกตรวม 1–2 ประโยค
   others?: number;            // เพจ ✅ จากคำค้น (ยังไม่ได้เป็นคู่แข่ง) ที่ Claude อ่านแอดด้วย
+  better?: string;            // ดีกว่ารอบก่อน (ที่ถูกล้าง) ตรงไหน — ว่าง = ไม่มีรอบก่อนให้เทียบ
+}
+
+/** สรุปของ 1 รอบที่ถูกปุ่ม 🗑 ล้าง — ส่งให้ Claude เป็น "ของเดิม ห้ามซ้ำ + ต้องดีกว่า" (ผู้ใช้สั่ง 29/11)
+ *  เก็บในไฟล์ไม่เกิน 3 รอบล่าสุด · ไม่ส่งให้หน้าเว็บ (หน้าเว็บเห็นแค่ pastRounds) */
+export interface PastRound {
+  at: string;
+  keywords: string[];
+  pages: { pageId: string; name: string }[];   // คู่แข่ง + เพจ ✅ จากคำค้น
+  angles: string[];
+  copies: { angle: string; headline: string; firstLine: string }[];
+  images: string[];           // ฉากภาพ (ไทย)
+  videos: string[];           // เรื่องย่อคลิป (ไทย)
 }
 
 /** ปุ่ม ✨ คิดความสนใจ + คำโฆษณา 5 ชุด — ความสนใจค้นจากคลังจริงของ Meta (id ใช้ตั้งกลุ่มเป้าหมายได้) */
@@ -128,6 +143,7 @@ export interface CompetitorCopy {
   interests: CopyInterest[];
   missed: string[];           // คำที่ Claude คิดแต่ไม่เจอในคลังของ Meta
   reach: { lower: number; upper: number } | null;   // คนไทยที่สนใจอย่างน้อย 1 อย่าง
+  better?: string;            // ดีกว่าคำโฆษณารอบก่อน (ที่ถูกล้าง) ตรงไหน — ว่าง = ไม่มีรอบก่อนให้เทียบ
   searchError: string | null; // ค้นคลัง Meta ไม่ได้ (ยังได้คำโฆษณา)
   sets: CopySet[];
   // ปุ่ม 🎨 — กด ✨ คิดคำโฆษณาใหม่ = ทั้งก้อนถูกแทนที่ prompt ภาพเดิมหายไปด้วย (ไม่ปนกับคำโฆษณาชุดใหม่)
@@ -162,6 +178,10 @@ export interface CompetitorsState {
   hitsJudgeError?: string | null;
   /** เพจ ✅ จากคำค้นที่มีข้อความแอดให้ Claude อ่าน (แอปนับตอนส่งให้หน้าเว็บ ไม่เก็บในไฟล์) */
   othersReady?: number;
+  /** รอบก่อนที่ถูกล้าง (เก็บในไฟล์ · ไม่ส่งให้หน้าเว็บ) */
+  past?: PastRound[];
+  /** จำนวนรอบก่อนที่ Claude จำไว้ไม่ให้ซ้ำ (แอปนับตอนส่งให้หน้าเว็บ) */
+  pastRounds?: number;
   /** กำลังทำงานอยู่ (สแกน / สรุป / คิดคำโฆษณา / คิด prompt ภาพ / หาคู่แข่งจากคำค้น) — หน้าเว็บถามซ้ำทุก 3 วิ จนเป็น null */
   running: { kind: "scan" | "summary" | "copy" | "image" | "video" | "keywords" | "find"; step: string; startedAt: string } | null;
 }

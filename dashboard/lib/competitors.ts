@@ -7,7 +7,7 @@ import { findPages, keywordAds, keywordLooseAds, openBrowser, pageAds, parsePast
 import { runCreator } from "./creator";
 import type {
   Angle, Competitor, CompetitorAd, CompetitorCopy, CompetitorScan, CompetitorsState, CompetitorSummary, CopyInterest,
-  HitText, KeywordHit, KeywordIdeas, KeywordScan, Longest, PageCandidate, SummaryRow,
+  HitText, KeywordHit, KeywordIdeas, KeywordScan, Longest, PageCandidate, PastRound, SummaryRow,
 } from "./competitorsTypes";
 
 /** หน้าวิเคราะห์คู่แข่ง — เก็บค่าตั้ง + ผลสแกนรอบล่าสุดใน data/competitors.json (ข้อมูลสาธารณะจาก Ad Library ไม่มี token)
@@ -92,9 +92,46 @@ function longestOf(ads: CompetitorAd[]): Longest | null {
 
 function view(s: Stored): CompetitorsState {
   const scans = Object.fromEntries(Object.entries(s.scans).map(([k, v]) => [k, { ...v, longest: v.status === "ok" ? longestOf(v.ads) : null }]));
-  const hits = s.hits.map(({ texts: _t, ...h }) => h);   // ตัดข้อความแอดออก (หนัก · หน้าเว็บถามซ้ำทุก 3 วิ)
-  return { ...s, scans, hits, othersReady: othersOf(s).length, running: gc.__adsCompetitorsRun ?? null };
+  const seen = seenPages(s);
+  const hits = s.hits.map(({ texts: _t, ...h }) => (seen.has(h.pageId) ? { ...h, seen: true } : h))   // ตัดข้อความแอดออก (หนัก · หน้าเว็บถามซ้ำทุก 3 วิ)
+    .sort((a, b) => Number(!!a.seen) - Number(!!b.seen));   // เพจใหม่ขึ้นก่อน (sort คงลำดับเดิมในกลุ่มเดียวกัน)
+  const { past: _p, ...rest } = s;
+  return { ...rest, scans, hits, othersReady: othersOf(s).length, pastRounds: s.past?.length ?? 0, running: gc.__adsCompetitorsRun ?? null };
 }
+
+/* ---------------- รอบก่อนที่ถูกล้าง (ห้ามซ้ำ + ต้องดีกว่า · ผู้ใช้สั่ง 29/11) ---------------- */
+
+const PAST_KEEP = 3;
+const seenPages = (s: Stored) => new Set((s.past ?? []).flatMap((p) => p.pages.map((x) => x.pageId)));
+
+/** สรุปรอบปัจจุบันก่อนล้าง · ไม่มีอะไรให้จำ = null */
+function pastOf(s: Stored): PastRound | null {
+  const pages = new Map<string, string>();
+  for (const c of s.competitors) pages.set(c.pageId, c.name);
+  for (const h of s.hits) if (h.verdict === "yes") pages.set(h.pageId, h.name);
+  const sets = s.copy?.sets ?? [];
+  const r: PastRound = {
+    at: now(),
+    keywords: [...s.keywords],
+    pages: [...pages].slice(0, 30).map(([pageId, name]) => ({ pageId, name })),
+    angles: (s.summary?.angles ?? []).map((a) => a.title),
+    copies: sets.map((x) => ({ angle: x.angle, headline: x.headline, firstLine: x.primary.split("\n")[0].slice(0, 120) })),
+    images: sets.map((x) => x.image?.scene ?? "").filter(Boolean),
+    videos: sets.map((x) => x.video?.story ?? "").filter(Boolean),
+  };
+  return r.keywords.length || r.pages.length || r.angles.length || r.copies.length ? r : null;
+}
+
+/** ส่งให้ Claude ทุกขั้น — ของรอบก่อน ห้ามซ้ำ (ว่าง = ไม่มีรอบก่อน) */
+const previousRounds = (s: Stored) => (s.past ?? []).map((p) => ({
+  cleared_on: p.at.slice(0, 10),
+  keywords: p.keywords,
+  competitor_pages: p.pages.map((x) => x.name),
+  angles: p.angles,
+  ad_copies: p.copies.map((c) => ({ angle: c.angle, headline: c.headline, first_line: c.firstLine })),
+  image_scenes: p.images,
+  video_stories: p.videos,
+}));
 
 export async function getCompetitors(): Promise<CompetitorsState> {
   return view(await load());
@@ -159,16 +196,19 @@ async function backupFile() {
   await Promise.all(old.map((f) => fs.unlink(path.join(dir, f)).catch(() => undefined)));
 }
 
-/** ล้างทุกอย่างในหน้า ยกเว้น "ธุรกิจของเรา" (ผู้ใช้สั่ง 29/11 · 1B) — คู่แข่ง คำค้น ผลสแกน/ผลค้น สรุป คำโฆษณา + prompt ภาพ/คลิป
+/** ล้างทุกอย่างในหน้า รวม "ธุรกิจของเรา" (ผู้ใช้สั่ง 29/11 รอบ 2 · 1B) — คู่แข่ง คำค้น ผลสแกน/ผลค้น สรุป คำโฆษณา + prompt ภาพ/คลิป
+ *  จำสรุปรอบนี้ไว้ใน past (3 รอบล่าสุด) ให้ Claude รอบหน้าไม่ซ้ำ + ต้องดีกว่า · forget = ลืมของเดิมทั้งหมดด้วย
  *  คีย์/รุ่น Claude อยู่แท็บเชื่อมต่อ API ไม่เกี่ยว · ห้ามระหว่างมีงานเบื้องหลัง */
-export async function clearAll(): Promise<{ ok: true; state: CompetitorsState } | { ok: false; error: string }> {
+export async function clearAll(forget = false): Promise<{ ok: true; state: CompetitorsState } | { ok: false; error: string }> {
   if (gc.__adsCompetitorsRun) return { ok: false, error: busyText() };
   try {
     const s = await serial(async () => {
       const old = await load();
       await backupFile();
+      const round = pastOf(old);
+      const past = forget ? [] : [...(round ? [round] : []), ...(old.past ?? [])].slice(0, PAST_KEEP);
       // ใส่คู่แข่ง/คำค้นเป็น [] ตรง ๆ — ถ้าไม่มีไฟล์ load() จะคืนรายการตั้งต้น 5 เจ้า
-      const fresh: Stored = { ...structuredClone(DEFAULTS), business: old.business, competitors: [], keywords: [] };
+      const fresh: Stored = { ...structuredClone(DEFAULTS), business: "", competitors: [], keywords: [], past };
       await save(fresh);
       return fresh;
     });
@@ -280,7 +320,9 @@ async function searchKeywords(browser: Awaited<ReturnType<typeof openBrowser>>, 
     const keep = new Set(s.competitors.map((c) => c.pageId));
     const old = new Map(s.hits.filter((h) => h.verdict).map((h) => [h.pageId, h]));
     s.keywordScans = kwScans;
-    s.hits = [...hits.values()].filter((h) => !keep.has(h.pageId)).sort((a, b) => b.ads - a.ads).map((h) => {
+    const seen = seenPages(s);   // เพจที่เคยเจอรอบก่อน (ที่ถูกล้าง) ไปไว้ท้าย — เพจใหม่ขึ้นก่อน + Claude คัดก่อน
+    s.hits = [...hits.values()].filter((h) => !keep.has(h.pageId))
+      .sort((a, b) => Number(seen.has(a.pageId)) - Number(seen.has(b.pageId)) || b.ads - a.ads).map((h) => {
       const o = old.get(h.pageId);
       return o ? { ...h, verdict: o.verdict, why: o.why } : h;
     });
@@ -398,6 +440,7 @@ const adsInput = (s: Stored, withAds: CompetitorScan[]) => ({
   })),
   competitors_without_ads: s.competitors.filter((c) => s.scans[c.pageId]?.status === "none").map((c) => c.name),
   other_advertisers: othersOf(s).map((h) => ({ page_id: h.pageId, name: h.name, found_by_keyword: h.keyword, ads: h.texts ?? [] })),
+  previous_rounds: previousRounds(s),
 });
 const NO_ADS = "ยังไม่มีแอดให้ Claude อ่าน — ทำขั้น ③ สแกน Ad Library ก่อน (หรือกด 🔍 ให้ AI หาคู่แข่ง แล้วสแกน)";
 
@@ -423,7 +466,7 @@ async function runSummary() {
     return;
   }
   try {
-    const r = await runWithFile<{ success: boolean; error: string | null; model?: string; rows?: { page_id: string; hooks: string[]; offer: string }[]; angles?: Angle[]; note?: string }>(
+    const r = await runWithFile<{ success: boolean; error: string | null; model?: string; rows?: { page_id: string; hooks: string[]; offer: string }[]; angles?: Angle[]; note?: string; better?: string }>(
       "--competitors-summary-json", adsInput(s, withAds), 150_000);
     if (!r.success) {
       await update((x) => { x.summaryError = r.error ?? "Claude สรุปไม่สำเร็จ"; });
@@ -431,7 +474,7 @@ async function runSummary() {
     }
     const names = new Map(withAds.map((c) => [c.pageId, c.name]));
     const rows: SummaryRow[] = (r.rows ?? []).filter((x) => names.has(x.page_id)).map((x) => ({ pageId: x.page_id, name: names.get(x.page_id)!, hooks: x.hooks, offer: x.offer }));
-    const summary: CompetitorSummary = { at: now(), model: r.model ?? "", rows, angles: r.angles ?? [], note: r.note ?? "", others };
+    const summary: CompetitorSummary = { at: now(), model: r.model ?? "", rows, angles: r.angles ?? [], note: r.note ?? "", others, better: s.past?.length ? r.better ?? "" : "" };
     await update((x) => { x.summary = summary; x.summaryError = null; });
   } catch (e) {
     await update((x) => { x.summaryError = (e as Error).message; });
@@ -457,6 +500,7 @@ async function runKeywordIdeas() {
     competitors: s.competitors.map((c) => c.name),
     keywords: s.keywords,
     competitor_ads: withAdsOf(s).map((c) => ({ page: c.name, first_lines: c.ads.slice(0, 3).map((a) => a.body.split("\n")[0].slice(0, 140)) })),
+    previous_rounds: previousRounds(s),
     found_last_time: s.hits.slice(0, HITS_FOR_KEYWORDS).map((h) => ({ page: h.name, keyword: h.keyword, ads: h.ads, first_line: h.sample, ...(h.verdict ? { claude_said_competitor: h.verdict === "yes" } : {}) })),
   };
   try {
@@ -485,7 +529,7 @@ export async function startCopy(): Promise<{ ok: true; state: CompetitorsState }
 
 type CopyOut = {
   success: boolean; error: string | null; model?: string; why?: string; interests?: CopyInterest[]; missed?: string[];
-  reach?: { lower: number; upper: number } | null; search_error?: string | null;
+  reach?: { lower: number; upper: number } | null; search_error?: string | null; better?: string;
   ads?: { kind: string; angle: string; primary: string; headline: string; description: string; cta: string; cta_label: string; why: string }[];
 };
 
@@ -509,6 +553,7 @@ async function runCopy() {
       at: now(), model: r.model ?? "", why: r.why ?? "",
       adsUsed: withAds.reduce((n, c) => n + Math.min(c.ads.length, ADS_PER_COMPETITOR), 0) + others.reduce((n, h) => n + (h.texts?.length ?? 0), 0),
       interests: r.interests ?? [], missed: r.missed ?? [], reach: r.reach ?? null, searchError: r.search_error ?? null,
+      better: s.past?.length ? r.better ?? "" : "",
       sets: (r.ads ?? []).map((a) => ({
         kind: a.kind === "fix" ? "fix" : "new", angle: a.angle, primary: a.primary, headline: a.headline,
         description: a.description, cta: a.cta, ctaLabel: a.cta_label, why: a.why,
@@ -543,6 +588,7 @@ async function runImages() {
   const input = {
     business: s.business,
     sets: c.sets.map((x) => ({ kind: x.kind, angle: x.angle, primary: x.primary, headline: x.headline, description: x.description })),
+    previous_rounds: previousRounds(s),
   };
   try {
     const r = await runWithFile<ImageOut>("--competitors-image-json", input, 240_000);
@@ -590,6 +636,7 @@ async function runVideos() {
       kind: x.kind, angle: x.angle, primary: x.primary, headline: x.headline, description: x.description,
       image_9x16: x.image ? { scene: x.image.scene, prompt: x.image.story } : null,
     })),
+    previous_rounds: previousRounds(s),
   };
   const same = (x: Stored) => !!x.copy && x.copy.at === at && x.copy.imagesAt === imagesAt;
   try {

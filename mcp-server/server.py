@@ -2417,6 +2417,13 @@ def insights_summary(data: dict[str, Any]) -> dict[str, Any]:
     return res
 
 
+PREVIOUS_ROUNDS_RULE = (
+    "previous_rounds (may be empty) = what earlier rounds produced before the owner cleared everything to start "
+    "fresh: keywords, competitor pages, angles, ad copies, image scenes and video stories. Never repeat or lightly "
+    "reword anything from them; choose different, more specific ideas that beat them. "
+)
+
+
 COMPETITORS_SYSTEM = (
     "You analyse competitors' Facebook/Instagram ads for a Thai business owner. You get the owner's business "
     "description and, for each competitor page, the ads that are running now in Thailand (full ad text, start date, "
@@ -2431,7 +2438,10 @@ COMPETITORS_SYSTEM = (
     "other_advertisers (may be empty) = more pages found by keyword search in the Ad Library and judged likely "
     "competitors but not tracked yet, with up to 3 of their ads: use their ads for the angles and the note too, but "
     "return rows only for the tracked competitors. "
-    "note = one or two sentences on the overall pattern."
+    "note = one or two sentences on the overall pattern. "
+    + PREVIOUS_ROUNDS_RULE +
+    "The 3 angles must differ from every angle in previous_rounds. better = one Thai sentence saying concretely how "
+    "these angles beat the previous rounds (empty string when previous_rounds is empty)."
 )
 COMPETITORS_SCHEMA = {
     "type": "object",
@@ -2450,8 +2460,9 @@ COMPETITORS_SCHEMA = {
             "additionalProperties": False,
         }},
         "note": {"type": "string"},
+        "better": {"type": "string"},
     },
-    "required": ["rows", "angles", "note"],
+    "required": ["rows", "angles", "note", "better"],
     "additionalProperties": False,
 }
 
@@ -2478,7 +2489,8 @@ def competitors_summary(data: dict[str, Any]) -> dict[str, Any]:
         angles = [{"title": str(a.get("title") or "").strip(), "why": str(a.get("why") or "").strip()}
                   for a in out.get("angles") or [] if isinstance(a, dict)]
         res = {"success": True, "error": None, "model": c["model"], "rows": [r for r in rows if r["page_id"]],
-               "angles": [a for a in angles if a["title"]][:3], "note": str(out.get("note") or "").strip()}
+               "angles": [a for a in angles if a["title"]][:3], "note": str(out.get("note") or "").strip(),
+               "better": str(out.get("better") or "").strip()}
     except (ValueError, AttributeError):
         return {"success": False, "error": "Claude ตอบกลับในรูปแบบที่อ่านไม่ได้ — กดสรุปใหม่อีกครั้ง"}
     log_action("competitors_summary", True, {"model": c["model"], "using": c["using"], "rows": len(res["rows"])})
@@ -2503,7 +2515,9 @@ COMPETITORS_KEYWORDS_SYSTEM = (
     "courses, unrelated shops) and avoid keywords that would match their ads again. "
     "Do not repeat a current keyword, do not use competitor brand names, no quotation marks, 2-40 characters each. "
     "why = one short Thai sentence: who writes this phrase in their ads and why it fits. "
-    "noise = Thai, at most one sentence naming the unrelated pages the current keywords caught (empty if none or no data)."
+    "noise = Thai, at most one sentence naming the unrelated pages the current keywords caught (empty if none or no data). "
+    + PREVIOUS_ROUNDS_RULE +
+    "None of the 8 keywords may be a keyword from previous_rounds."
 )
 COMPETITORS_KEYWORDS_SCHEMA = {
     "type": "object",
@@ -2535,6 +2549,8 @@ def competitors_keywords(data: dict[str, Any]) -> dict[str, Any]:
     try:
         out = json.loads(text or "")
         have = {str(k).strip().lower() for k in data.get("keywords") or []}
+        have |= {str(k).strip().lower() for p in data.get("previous_rounds") or [] if isinstance(p, dict)
+                 for k in p.get("keywords") or []}   # รอบก่อนที่ถูกล้าง ห้ามซ้ำ (ผู้ใช้สั่ง 29/11)
         items: list[dict[str, str]] = []
         for k in out.get("keywords") or []:
             if not isinstance(k, dict):
@@ -2644,13 +2660,17 @@ COMPETITORS_COPY_SYSTEM = (
     "Hard rules: no prices, discounts, counts of customers/projects/years, percentages, rankings or superlatives that "
     "cannot be proven (e.g. 'อันดับ 1', 'ดีที่สุด', 'ถูกที่สุด', 'การันตี'); do not invent facts about the owner's "
     "business beyond its description; never name or attack a competitor; follow Meta advertising policies: no "
-    "misleading claims and do not assert or imply the reader's personal attributes."
+    "misleading claims and do not assert or imply the reader's personal attributes. "
+    + PREVIOUS_ROUNDS_RULE +
+    "No angle, headline or opening line may match or closely echo one in previous_rounds.ad_copies. better = one Thai "
+    "sentence saying concretely how these 5 ads beat the previous rounds (empty string when previous_rounds is empty)."
 )
 COMPETITORS_COPY_SCHEMA = {
     "type": "object",
     "properties": {
         "keywords": {"type": "array", "items": {"type": "string"}},
         "keywords_why": {"type": "string"},
+        "better": {"type": "string"},
         "ads": {"type": "array", "items": {
             "type": "object",
             "properties": {"kind": {"type": "string", "enum": ["new", "fix"]}, "angle": {"type": "string"},
@@ -2661,7 +2681,7 @@ COMPETITORS_COPY_SCHEMA = {
             "additionalProperties": False,
         }},
     },
-    "required": ["keywords", "keywords_why", "ads"],
+    "required": ["keywords", "keywords_why", "better", "ads"],
     "additionalProperties": False,
 }
 
@@ -2695,6 +2715,7 @@ def competitors_copy(data: dict[str, Any]) -> dict[str, Any]:
                         "description": txt(a, "description"), "cta": cta, "cta_label": COPY_CTAS[cta],
                         "why": txt(a, "why")})
         why = str(out.get("keywords_why") or "").strip()
+        better = str(out.get("better") or "").strip()
     except (ValueError, AttributeError):
         return {"success": False, "error": "Claude ตอบกลับในรูปแบบที่อ่านไม่ได้ — กดใหม่อีกครั้ง"}
     if not ads:
@@ -2713,7 +2734,7 @@ def competitors_copy(data: dict[str, Any]) -> dict[str, Any]:
     log_action("competitors_copy", True, {"model": c["model"], "using": c["using"], "ads": len(ads),
                                           "words": words, "interests": [x["name"] for x in interests],
                                           "missed": missed})
-    return {"success": True, "error": None, "model": c["model"], "why": why, "words": words,
+    return {"success": True, "error": None, "model": c["model"], "why": why, "better": better, "words": words,
             "interests": interests, "missed": missed, "reach": reach, "search_error": search_error,
             "ads": ads[:COPY_SETS]}
 
@@ -2781,9 +2802,11 @@ def competitors_image(data: dict[str, Any]) -> dict[str, Any]:
     sets = [s for s in data.get("sets") or [] if isinstance(s, dict)][:COPY_SETS]
     if not sets:
         return {"success": False, "error": "ยังไม่มีคำโฆษณาให้คิดภาพ — กด ✨ คิดคำโฆษณาก่อน"}
-    prompt = "Business and ad copies (JSON):\n" + json.dumps({"business": data.get("business") or "", "ads": sets},
-                                                              ensure_ascii=False)
-    text, err = _claude_text(COMPETITORS_IMAGE_SYSTEM, prompt, COMPETITORS_IMAGE_SCHEMA,
+    prompt = "Business and ad copies (JSON):\n" + json.dumps(
+        {"business": data.get("business") or "", "ads": sets, "previous_rounds": data.get("previous_rounds") or []},
+        ensure_ascii=False)
+    text, err = _claude_text(COMPETITORS_IMAGE_SYSTEM + " " + PREVIOUS_ROUNDS_RULE +
+                             "No scene may repeat one in previous_rounds.image_scenes.", prompt, COMPETITORS_IMAGE_SCHEMA,
                              "Claude ไม่คิด prompt ภาพจากคำโฆษณาชุดนี้ให้ — ลองคิดคำโฆษณาใหม่", max_tokens=8000,
                              api_key=c["key"], workspace=c["workspace"], model=c["model"], where=COMPETITORS_WHERE)
     if err:
@@ -2880,8 +2903,10 @@ def competitors_video(data: dict[str, Any]) -> dict[str, Any]:
     if not sets:
         return {"success": False, "error": "ยังไม่มี prompt ภาพ 9:16 ให้ใช้เป็นเฟรมแรก — กด 🎨 ก่อน"}
     prompt = "Business, ad copies and approved 9:16 images (JSON):\n" + json.dumps(
-        {"business": data.get("business") or "", "ads": sets}, ensure_ascii=False)
-    text, err = _claude_text(COMPETITORS_VIDEO_SYSTEM, prompt, COMPETITORS_VIDEO_SCHEMA,
+        {"business": data.get("business") or "", "ads": sets, "previous_rounds": data.get("previous_rounds") or []},
+        ensure_ascii=False)
+    text, err = _claude_text(COMPETITORS_VIDEO_SYSTEM + " " + PREVIOUS_ROUNDS_RULE +
+                             "No story may repeat one in previous_rounds.video_stories.", prompt, COMPETITORS_VIDEO_SCHEMA,
                              "Claude ไม่คิด prompt คลิปจากคำโฆษณาชุดนี้ให้ — ลองคิดคำโฆษณาใหม่", max_tokens=12000,
                              api_key=c["key"], workspace=c["workspace"], model=c["model"], where=COMPETITORS_WHERE)
     if err:
