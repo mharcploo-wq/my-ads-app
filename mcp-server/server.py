@@ -2428,6 +2428,9 @@ COMPETITORS_SYSTEM = (
     "Then return exactly 3 angles that none of these ads use yet and that fit the owner's business: title (short) and "
     "why (one sentence that cites what the competitors' ads do instead, e.g. how many ads mention it). Angles must "
     "follow Meta advertising policies (no misleading claims, no personal-attribute targeting language). "
+    "other_advertisers (may be empty) = more pages found by keyword search in the Ad Library and judged likely "
+    "competitors but not tracked yet, with up to 3 of their ads: use their ads for the angles and the note too, but "
+    "return rows only for the tracked competitors. "
     "note = one or two sentences on the overall pattern."
 )
 COMPETITORS_SCHEMA = {
@@ -2491,7 +2494,8 @@ COMPETITORS_KEYWORDS_SYSTEM = (
     "with an exact phrase that must appear word-for-word in the ad text, so each keyword must be a phrase that "
     "competing advertisers would actually write in their Thai ads (Thai, or English terms Thai ads commonly use such "
     "as 'ERP' or 'POS' inside a Thai phrase). "
-    "You get the owner's business description, the competitors already tracked, the current keywords and the pages "
+    "You get the owner's business description, the competitors already tracked, competitor_ads (first lines of up to "
+    "3 running ads per tracked competitor: reuse the phrases they actually write), the current keywords and the pages "
     "the current keywords found last time (name, which keyword, first line of one ad). "
     "Give exactly 8 keywords ordered from most specific to broadest. Prefer 2-4 word phrases that only a seller of the "
     "same kind of service would write (e.g. 'รับทำระบบ ERP', 'รับเขียนโปรแกรมโรงงาน'), not single generic words. "
@@ -2621,8 +2625,9 @@ COPY_SETS = 5   # 3 มุมใหม่ + 2 แก้จุดอ่อนค�
 
 COMPETITORS_COPY_SYSTEM = (
     "You plan Facebook/Instagram ads for a Thai business owner, using what their competitors' running ads do. "
-    "You get the owner's business description, the competitors' ads (full text) and, when available, an earlier "
-    "summary with angles nobody uses yet. "
+    "You get the owner's business description, the competitors' ads (full text), other_advertisers (more likely "
+    "competitors found by keyword search, up to 3 ads each; treat them like competitors) and, when available, an "
+    "earlier summary with angles nobody uses yet. "
     "1) keywords: 6-8 short English search terms for Meta's detailed-targeting interest library: industries, job "
     "roles, business topics and software categories the likely buyers follow (e.g. 'Small business', "
     "'Enterprise resource planning', 'Entrepreneurship'). Use common category names that exist on Facebook; no Thai, "

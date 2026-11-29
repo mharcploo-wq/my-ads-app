@@ -32,12 +32,17 @@ async function call(url: string, body?: unknown): Promise<Res> {
 
 /* ---------------- ค่าตั้ง: ธุรกิจ / คู่แข่ง / คำค้น ---------------- */
 
+/** ป้ายเลขขั้นตามรูป flow "ขั้นตอนการทำงานของวิเคราะห์คู่แข่ง" (ผู้ใช้ส่ง 29/11) */
+const Step = ({ n }: { n: string }) => <span className="comp-step">ขั้น {n}</span>;
+/** ปุ่มที่ยังกดไม่ได้ → บอกว่าต้องทำขั้นไหนก่อน (เห็นบนมือถือด้วย ไม่พึ่ง tooltip) */
+const Need = ({ text }: { text: string | null }) => (text ? <div className="comp-need">⏸ {text}</div> : null);
+
 function Business({ value, disabled, onSave }: { value: string; disabled: boolean; onSave: (v: string) => void }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   return (
     <section className="card comp-card">
-      <h3>ธุรกิจของเรา <span className="muted comp-small">(ให้ Claude ใช้คิดมุมที่ยังไม่มีใครเล่น)</span></h3>
+      <h3><Step n="①" /> ธุรกิจของเรา <span className="muted comp-small">(AI ใช้หาคู่แข่ง · คิดคำค้น · คิดมุมที่ยังไม่มีใครเล่น)</span></h3>
       <textarea className="comp-text" rows={2} value={v} maxLength={1000} onChange={(e) => setV(e.target.value)} />
       {v.trim() !== value && (
         <div className="comp-row-end">
@@ -226,31 +231,40 @@ function Setup({ s, disabled, save, onIdeas, onFind }: { s: CompetitorsState; di
       save({ competitors: s.competitors.filter((x) => x.pageId !== c.pageId) });
   };
   const add = (c: Competitor) => { if (!has.has(c.pageId)) save({ competitors: [...s.competitors, c] }); };
+  const findTip = s.keywords.length
+    ? `ค้นคำค้น ${s.keywords.length} คำใน Ad Library (ราว 1–3 นาที) แล้ว Claude คัดเฉพาะเพจที่ยังไม่มีป้าย ✅/⚪ · ไม่มีเพจใหม่ = ไม่เสียค่า Claude`
+    : "ยังไม่มีคำค้น → Claude คิดคำค้นจาก \"ธุรกิจของเรา\" ให้ก่อน แล้วค้น Ad Library และคัดเพจ ✅/⚪ ในกดเดียว (เสียค่า Claude 2 ครั้ง)";
   return (
     <section className="card comp-card">
-      <h3>คู่แข่ง {s.competitors.length} เจ้า</h3>
+      <div className="comp-kw-title">
+        <h3><Step n="②" /> คู่แข่ง {s.competitors.length} เจ้า</h3>
+        <span className="spacer" />
+        <button className="btn primary comp-sm" disabled={!!s.running || disabled || (!s.keywords.length && !s.business.trim())} onClick={onFind}
+          title={s.running ? `${s.running.step} — รอให้เสร็จก่อน` : findTip}>
+          {s.running?.kind === "find" ? "กำลังหา…" : "🔍 ให้ AI หาคู่แข่ง"}
+        </button>
+      </div>
+      <p className="muted comp-small comp-copy-cost">{findTip}</p>
+      <Need text={!s.keywords.length && !s.business.trim() ? "🔍 ต้องใส่และบันทึก \"ธุรกิจของเรา\" ในขั้น ① ก่อน" : null} />
       <div className="comp-chips">
         {s.competitors.map((c) => (
           <span key={c.pageId} className="comp-chip" title={`page_id ${c.pageId}`}>
             {c.name}<button aria-label={`เอา ${c.name} ออก`} disabled={disabled} onClick={() => remove(c)}>✕</button>
           </span>
         ))}
-        {!s.competitors.length && <span className="muted">ยังไม่มี — ค้นชื่อเพจด้านล่าง หรือกด 🔍 หาคู่แข่งจากคำค้น</span>}
+        {!s.competitors.length && <span className="muted">ยังไม่มี — กด 🔍 ให้ AI หาคู่แข่ง หรือค้นชื่อเพจด้านล่าง</span>}
       </div>
       <AddCompetitor disabled={disabled} onAdd={add} />
 
       <div className="comp-kw-title">
-        <h3 className="comp-h3-gap">คำค้นหาผู้ลงโฆษณารายใหม่ <span className="muted comp-small">(ค้นวลีตรงตัวในข้อความแอด · ไม่เจอเลยค้นแบบมีครบทุกคำแทน)</span></h3>
+        <h3 className="comp-h3-gap">คำค้นหาผู้ลงโฆษณารายใหม่ <span className="muted comp-small">(AI คิดจากธุรกิจ + แอดคู่แข่ง · ค้นวลีตรงตัวในข้อความแอด · ไม่เจอเลยค้นแบบมีครบทุกคำแทน)</span></h3>
         <span className="spacer" />
         <button className="btn comp-sm" disabled={!!s.running || disabled || !s.business.trim()} onClick={onIdeas}
-          title={s.running ? `${s.running.step} — รอให้เสร็จก่อน` : !s.business.trim() ? "ใส่และบันทึก \"ธุรกิจของเรา\" ก่อน" : "Claude อ่านธุรกิจของเรา + คู่แข่ง + คำค้นเดิม แล้วเสนอ 8 คำ (เสียค่า Claude 1 ครั้ง)"}>
+          title={s.running ? `${s.running.step} — รอให้เสร็จก่อน` : !s.business.trim() ? "ใส่และบันทึก \"ธุรกิจของเรา\" ก่อน" : "Claude อ่านธุรกิจของเรา + คู่แข่ง + บรรทัดแรกของแอดคู่แข่ง + คำค้นเดิม แล้วเสนอ 8 คำ (เสียค่า Claude 1 ครั้ง)"}>
           {s.running?.kind === "keywords" ? "Claude กำลังคิด…" : s.keywordIdeas ? "✨ ให้ Claude คิดคำค้นใหม่" : "✨ ให้ Claude คิดคำค้น"}
         </button>
-        <button className="btn primary comp-sm" disabled={!!s.running || disabled || !s.keywords.length} onClick={onFind}
-          title={s.running ? `${s.running.step} — รอให้เสร็จก่อน` : !s.keywords.length ? "เพิ่มคำค้นก่อน (พิมพ์เอง หรือกด ✨ ให้ Claude คิดคำค้น)" : `ค้นทั้ง ${s.keywords.length} คำใน Ad Library (ราว 1–3 นาที) แล้ว Claude คัดเฉพาะเพจที่ยังไม่มีป้าย (เพจที่คัดแล้วเก็บป้ายเดิม · ไม่มีเพจใหม่ = ไม่เสียค่า Claude) · ไม่สแกนแอดคู่แข่งเดิม`}>
-          {s.running?.kind === "find" ? "กำลังหา…" : "🔍 หาคู่แข่งจากคำค้น"}
-        </button>
       </div>
+      <Need text={!s.business.trim() ? "✨ คิดคำค้น ต้องใส่และบันทึก \"ธุรกิจของเรา\" ในขั้น ① ก่อน" : null} />
       <div className="comp-chips">
         {s.keywords.map((k) => (
           <span key={k} className="comp-chip">&quot;{k}&quot;<button aria-label={`ลบคำค้น ${k}`} disabled={disabled} onClick={() => save({ keywords: s.keywords.filter((x) => x !== k) })}>✕</button></span>
@@ -268,7 +282,7 @@ function Setup({ s, disabled, save, onIdeas, onFind }: { s: CompetitorsState; di
 
 /* ---------------- แถบสแกน ---------------- */
 
-function ScanBar({ s, claude, onScan, onSummary }: { s: CompetitorsState; claude: CompetitorsClaudeView | null; onScan: () => void; onSummary: () => void }) {
+function ScanBar({ s, claude, onScan }: { s: CompetitorsState; claude: CompetitorsClaudeView | null; onScan: () => void }) {
   const scans = s.competitors.map((c) => s.scans[c.pageId]).filter((x): x is CompetitorScan => !!x);
   const ads = scans.reduce((n, x) => n + x.ads.length, 0);
   const fresh = scans.reduce((n, x) => n + x.newIds.length, 0);
@@ -277,7 +291,9 @@ function ScanBar({ s, claude, onScan, onSummary }: { s: CompetitorsState; claude
   const bad = scans.filter((x) => x.status === "error").length;
   return (
     <section className="card comp-card comp-bar">
-      <button className="btn primary" disabled={!!s.running} onClick={onScan}>{s.running?.kind === "scan" ? "กำลังสแกน…" : "🔄 สแกน Ad Library ตอนนี้"}</button>
+      <Step n="③" />
+      <button className="btn primary" disabled={!!s.running || (!s.competitors.length && !s.keywords.length)} onClick={onScan}
+        title="สแกนแอดคู่แข่งทีละเจ้า + ค้นคำค้น แล้ว Claude สรุปขั้น ④ ต่อทันที">{s.running?.kind === "scan" ? "กำลังสแกน…" : "🔄 สแกน Ad Library (คู่แข่ง + คำค้น)"}</button>
       {s.running
         ? <span className="comp-busy">⏳ {s.running.step}</span>
         : s.lastScan
@@ -287,8 +303,7 @@ function ScanBar({ s, claude, onScan, onSummary }: { s: CompetitorsState; claude
       {!s.running && gone > 0 && <span className="pill bad">−{gone} หายไป</span>}
       {!s.running && none > 0 && <span className="pill warn">⚠ {none} เจ้าไม่มีแอดรันอยู่</span>}
       {!s.running && bad > 0 && <span className="pill bad">⚠ {bad} เจ้าดึงไม่ได้</span>}
-      <span className="spacer" />
-      <button className="btn" disabled={!!s.running} onClick={onSummary}>{s.running?.kind === "summary" ? "Claude กำลังสรุป…" : "✨ ให้ Claude สรุปใหม่"}</button>
+      {!s.competitors.length && !s.keywords.length && <Need text="ต้องมีคู่แข่งหรือคำค้นจากขั้น ② ก่อน" />}
       {s.lastScan?.error && <div className="comp-warn comp-full">⚠ {s.lastScan.error}</div>}
       {claude && (
         <div className="comp-full comp-claude-line">
@@ -303,16 +318,33 @@ function ScanBar({ s, claude, onScan, onSummary }: { s: CompetitorsState; claude
 
 /* ---------------- สรุปจาก Claude ---------------- */
 
-function Summary({ s }: { s: CompetitorsState }) {
+/** มีแอดให้ Claude อ่านไหม (แอดคู่แข่งที่สแกนแล้ว หรือแอดของเพจ ✅ จากคำค้น) */
+const adsReady = (s: CompetitorsState) => s.competitors.some((x) => s.scans[x.pageId]?.status === "ok") || (s.othersReady ?? 0) > 0;
+const NEED_ADS = "ต้องมีแอดให้ Claude อ่านก่อน — ทำขั้น ② หาคู่แข่ง แล้วขั้น ③ สแกน Ad Library";
+
+function Summary({ s, onSummary }: { s: CompetitorsState; onSummary: () => void }) {
   const rows = new Map<string, SummaryRow>((s.summary?.rows ?? []).map((r) => [r.pageId, r]));
-  const anyScan = s.competitors.some((c) => s.scans[c.pageId]);
-  if (!anyScan && !s.summary) return null;
+  const ready = adsReady(s);
+  const busy = s.running?.kind === "summary" || (s.running?.kind === "scan" && s.running.step.startsWith("Claude"));
   return (
     <section className="card comp-card">
-      <h3>สรุปจาก Claude <span className="muted comp-small">
-        {s.summary ? `อิงข้อความแอดจริงด้านล่างเท่านั้น · สรุปเมื่อ ${when(s.summary.at)}` : "ยังไม่มีผลสรุป"}
-      </span></h3>
-      {s.summaryError && <div className="comp-warn">⚠ Claude สรุปไม่ได้: {s.summaryError}</div>}
+      <div className="comp-copy-head">
+        <h3><Step n="④" /> สรุปจาก Claude + มุมที่ยังไม่มีใครเล่น <span className="muted comp-small">
+          {s.summary ? `อิงข้อความแอดจริงเท่านั้น · สรุปเมื่อ ${when(s.summary.at)}${s.summary.others ? ` · รวมแอดเพจ ✅ จากคำค้น ${s.summary.others} เพจ` : ""}` : "ยังไม่มีผลสรุป"}
+        </span></h3>
+        <span className="spacer" />
+        <button className="btn primary" disabled={!!s.running || !ready} onClick={onSummary}
+          title="Claude อ่านแอดคู่แข่ง + แอดของเพจ ✅ ที่เจอจากคำค้น (เสียค่า Claude 1 ครั้ง)">
+          {s.running?.kind === "summary" ? "Claude กำลังสรุป…" : s.summary ? "✨ ให้ Claude สรุปใหม่" : "✨ ให้ Claude สรุป"}
+        </button>
+      </div>
+      <p className="muted comp-small comp-copy-cost">
+        อ่านแอดคู่แข่งที่สแกนแล้ว + แอดของเพจ ✅ ที่เจอจากคำค้น (ยังไม่ได้เพิ่มเป็นคู่แข่ง · ตอนนี้ {s.othersReady ?? 0} เพจ) · กดขั้น ③ สแกน = สรุปให้อัตโนมัติ
+      </p>
+      <Need text={ready ? null : NEED_ADS} />
+      {busy && <div className="comp-busy">⏳ {s.running?.step}</div>}
+      {s.summaryError && !busy && ready && <div className="comp-warn">⚠ Claude สรุปไม่ได้: {s.summaryError}</div>}
+      {s.competitors.length > 0 && (
       <div className="comp-table-wrap">
         <table className="comp-table">
           <thead><tr><th>คู่แข่ง</th><th>แอดที่รัน</th><th>hook ที่ใช้ซ้ำ</th><th>offer</th><th>รันนานสุด</th></tr></thead>
@@ -336,6 +368,7 @@ function Summary({ s }: { s: CompetitorsState }) {
           </tbody>
         </table>
       </div>
+      )}
       {s.summary?.note && <p className="comp-note">{s.summary.note}</p>}
       {s.summary && s.summary.angles.length > 0 && (
         <>
@@ -522,11 +555,8 @@ function CopyCard({ x, label, c }: { x: CopySet; label: string; c: CompetitorCop
 
 function CopyIdeas({ s, onRun, onImages, onVideos }: { s: CompetitorsState; onRun: () => void; onImages: () => void; onVideos: () => void }) {
   const c = s.copy;
-  const hasAds = s.competitors.some((x) => s.scans[x.pageId]?.status === "ok");
-  // แสดงการ์ดตลอด (ผู้ใช้สั่ง 28/11) — ไม่มีแอดคู่แข่ง = ปุ่ม ✨ กดไม่ได้ + บอกว่าต้องทำอะไรก่อน
-  const need = !s.competitors.length
-    ? "ยังไม่มีคู่แข่ง — เพิ่มคู่แข่ง (หรือกด 🔍 หาคู่แข่งจากคำค้น) แล้วกด 🔄 รีเฟรชข้อมูล เพื่อดึงแอดก่อน"
-    : "ยังไม่มีแอดคู่แข่งให้ Claude อ่าน — กด 🔄 รีเฟรชข้อมูล เพื่อดึงแอดของคู่แข่งก่อน";
+  const hasAds = adsReady(s);
+  // แสดงการ์ดและปุ่มตลอด (ผู้ใช้สั่ง 28/11 + 29/11) — ยังทำไม่ได้ = ปุ่มจาง + บอกว่าต้องทำขั้นไหนก่อน
   const busy = s.running?.kind === "copy";
   const imgBusy = s.running?.kind === "image";
   const vidBusy = s.running?.kind === "video";
@@ -534,19 +564,19 @@ function CopyIdeas({ s, onRun, onImages, onVideos }: { s: CompetitorsState; onRu
   return (
     <section className="card comp-card">
       <div className="comp-copy-head">
-        <h3>ความสนใจ + คำโฆษณาจาก Claude <span className="muted comp-small">
-          {c ? `อิงแอดคู่แข่ง ${c.adsUsed} แอด + "ธุรกิจของเรา" · คิดเมื่อ ${when(c.at)} · ${c.model}` : "ยังไม่เคยคิด"}
+        <h3><Step n="⑤" /> ความสนใจ + คำโฆษณาจาก Claude <span className="muted comp-small">
+          {c ? `อิงแอด ${c.adsUsed} แอด + "ธุรกิจของเรา" · คิดเมื่อ ${when(c.at)} · ${c.model}` : "ยังไม่เคยคิด"}
         </span></h3>
         <span className="spacer" />
-        <button className="btn primary" disabled={!!s.running || !hasAds} onClick={onRun} title={hasAds ? undefined : need}>
+        <button className="btn primary" disabled={!!s.running || !hasAds} onClick={onRun} title={hasAds ? undefined : NEED_ADS}>
           {busy ? "Claude กำลังคิด…" : c ? "✨ คิดใหม่" : "✨ คิดความสนใจ + คำโฆษณา 5 ชุด"}
         </button>
       </div>
       <p className="muted comp-small comp-copy-cost">
         กดแล้วเสียค่า API ตามรุ่นที่เลือก · ค้นคลังความสนใจของ Meta แบบอ่านอย่างเดียว ไม่สร้างอะไรบน Meta
-        {!s.summary && " · ยังไม่มีผลสรุป → Claude จะหามุมใหม่เองจากแอด"}
+        {!s.summary && " · ยังไม่มีผลสรุปขั้น ④ → กดแล้ว Claude สรุปให้ก่อนอัตโนมัติ แล้วค่อยคิดคำโฆษณา (เสียค่า Claude เพิ่ม 1 ครั้ง)"}
       </p>
-      {!hasAds && <div className="comp-warn">ℹ {need}{c && " · ชุดเดิมด้านล่างยังใช้ได้ (🎨 🎬 กดได้ตามปกติ)"}</div>}
+      <Need text={hasAds ? null : `${NEED_ADS}${c ? " · ชุดเดิมด้านล่างยังใช้ได้ (🎨 🎬 กดได้ตามปกติ)" : ""}`} />
       {busy && <div className="comp-busy">⏳ {s.running?.step} (ราว 1 นาที)</div>}
       {s.copyError && !busy && <div className="comp-warn">⚠ Claude คิดไม่ได้: {s.copyError}</div>}
       {c && (
@@ -567,30 +597,41 @@ function CopyIdeas({ s, onRun, onImages, onVideos }: { s: CompetitorsState; onRu
               {c.missed.length > 0 && <>ไม่เจอในคลัง: {c.missed.map((m) => `"${m}"`).join(", ")}</>}
             </div>
           )}
-          <div className="comp-copy-head comp-h3-gap">
-            <h3>คำโฆษณา {c.sets.length} ชุด <span className="muted comp-small">· น้ำเสียงกันเองสุภาพ · ไม่มีราคา/คำอวดที่พิสูจน์ไม่ได้ · ตรวจก่อนใช้ทุกครั้ง</span></h3>
-            <span className="spacer" />
-            <button className="btn primary" disabled={!!s.running || !c.sets.length} onClick={onImages}>
-              {imgBusy ? "Claude กำลังคิดภาพ…" : c.imagesAt ? "🎨 คิด prompt ภาพใหม่" : "🎨 คิด prompt ภาพให้ 5 ชุด"}
-            </button>
-            <button className="btn primary" disabled={!!s.running || !c.imagesAt} onClick={onVideos}
-              title={c.imagesAt ? undefined : "กด 🎨 ก่อน — ช็อต 1 ใช้ภาพ 9:16 นั้นเป็นเฟรมแรก"}>
-              {vidBusy ? "Claude กำลังคิดคลิป…" : c.videosAt ? "🎬 คิด prompt คลิปใหม่" : "🎬 คิด prompt คลิป 16 วิ ให้ 5 ชุด"}
-            </button>
-          </div>
-          <p className="muted comp-small comp-copy-cost">
-            prompt ภาษาอังกฤษ ใช้ได้กับ ChatGPT / Gemini (Nano Banana) / Midjourney · ภาพถ่ายสมจริง ไม่มีตัวหนังสือ (ใส่พาดหัวเองทีหลัง)
-            · เสียค่า Claude 1 ครั้ง แอปไม่สร้างภาพเอง{c.imagesAt && ` · คิดเมื่อ ${when(c.imagesAt)} · ${c.imagesModel ?? ""}`}
-          </p>
-          {imgBusy && <div className="comp-busy">⏳ {s.running?.step} (ราว 1 นาที)</div>}
-          {c.imagesError && !imgBusy && <div className="comp-warn">⚠ Claude คิด prompt ภาพไม่ได้: {c.imagesError}</div>}
-          <p className="muted comp-small comp-copy-cost">
-            🎬 คลิป 9:16 ยาว 16 วิ = 2 ช็อต × 8 วิ ไปต่อกันใน CapCut · คนในภาพพูดไทยเอง · prompt ชุดเดียวใช้ได้ทั้ง Veo 3.1 และ Omni 1.2 (Google Flow)
-            · ไม่มีตัวหนังสือในคลิป · เสียค่า Claude 1 ครั้ง แอปไม่สร้างคลิปเอง
-            {c.imagesAt ? (c.videosAt ? ` · คิดเมื่อ ${when(c.videosAt)} · ${c.videosModel ?? ""} · ดูในแท็บ "🎬 คลิป 16 วิ" ของแต่ละการ์ด` : "") : " · กด 🎨 ก่อน (ช็อต 1 ใช้ภาพ 9:16 เป็นเฟรมแรก)"}
-          </p>
-          {vidBusy && <div className="comp-busy">⏳ {s.running?.step} (ราว 1–2 นาที)</div>}
-          {c.videosError && !vidBusy && <div className="comp-warn">⚠ Claude คิด prompt คลิปไม่ได้: {c.videosError}</div>}
+        </>
+      )}
+      <div className="comp-copy-head comp-h3-gap">
+        <h3><Step n="⑥" /> prompt สร้างภาพ <span className="muted comp-small">· สำหรับคำโฆษณาแต่ละชุด · 1:1 Feed + 9:16 Story</span></h3>
+        <span className="spacer" />
+        <button className="btn primary" disabled={!!s.running || !c?.sets.length} onClick={onImages}>
+          {imgBusy ? "Claude กำลังคิดภาพ…" : c?.imagesAt ? "🎨 คิด prompt ภาพใหม่" : `🎨 คิด prompt ภาพให้ ${c?.sets.length || 5} ชุด`}
+        </button>
+      </div>
+      <p className="muted comp-small comp-copy-cost">
+        prompt ภาษาอังกฤษ ใช้ได้กับ ChatGPT / Gemini (Nano Banana) / Midjourney · ภาพถ่ายสมจริง ไม่มีตัวหนังสือ (ใส่พาดหัวเองทีหลัง)
+        · เสียค่า Claude 1 ครั้ง แอปไม่สร้างภาพเอง{c?.imagesAt && ` · คิดเมื่อ ${when(c.imagesAt)} · ${c.imagesModel ?? ""}`}
+      </p>
+      <Need text={c?.sets.length ? null : "ต้องมีคำโฆษณาจากขั้น ⑤ ก่อน"} />
+      {imgBusy && <div className="comp-busy">⏳ {s.running?.step} (ราว 1 นาที)</div>}
+      {c?.imagesError && !imgBusy && <div className="comp-warn">⚠ Claude คิด prompt ภาพไม่ได้: {c.imagesError}</div>}
+      <div className="comp-copy-head comp-h3-gap">
+        <h3><Step n="⑦" /> prompt สร้างคลิป 9:16 16 วิ <span className="muted comp-small">· สำหรับคำโฆษณาแต่ละชุด</span></h3>
+        <span className="spacer" />
+        <button className="btn primary" disabled={!!s.running || !c?.imagesAt} onClick={onVideos}
+          title={c?.imagesAt ? undefined : "ทำขั้น ⑥ ก่อน — ช็อต 1 ใช้ภาพ 9:16 นั้นเป็นเฟรมแรก"}>
+          {vidBusy ? "Claude กำลังคิดคลิป…" : c?.videosAt ? "🎬 คิด prompt คลิปใหม่" : `🎬 คิด prompt คลิป 16 วิ ให้ ${c?.sets.length || 5} ชุด`}
+        </button>
+      </div>
+      <p className="muted comp-small comp-copy-cost">
+        🎬 คลิป 9:16 ยาว 16 วิ = 2 ช็อต × 8 วิ ไปต่อกันใน CapCut · คนในภาพพูดไทยเอง · prompt ชุดเดียวใช้ได้ทั้ง Veo 3.1 และ Omni 1.2 (Google Flow)
+        · ไม่มีตัวหนังสือในคลิป · เสียค่า Claude 1 ครั้ง แอปไม่สร้างคลิปเอง
+        {c?.videosAt ? ` · คิดเมื่อ ${when(c.videosAt)} · ${c.videosModel ?? ""} · ดูในแท็บ "🎬 คลิป 16 วิ" ของแต่ละการ์ด` : ""}
+      </p>
+      <Need text={c?.imagesAt ? null : "ต้องมี prompt ภาพจากขั้น ⑥ ก่อน (ช็อต 1 ใช้ภาพ 9:16 เป็นเฟรมแรก)"} />
+      {vidBusy && <div className="comp-busy">⏳ {s.running?.step} (ราว 1–2 นาที)</div>}
+      {c?.videosError && !vidBusy && <div className="comp-warn">⚠ Claude คิด prompt คลิปไม่ได้: {c.videosError}</div>}
+      {c && (
+        <>
+          <h3 className="comp-h3-gap">คำโฆษณา {c.sets.length} ชุด <span className="muted comp-small">· น้ำเสียงกันเองสุภาพ · ไม่มีราคา/คำอวดที่พิสูจน์ไม่ได้ · ตรวจก่อนใช้ทุกครั้ง</span></h3>
           <div className="comp-copy-grid">
             {c.sets.map((x, i) => (
               <CopyCard key={`${c.at}-${i}`} x={x} c={c}
@@ -650,10 +691,10 @@ function Paste({ c, disabled, onDone }: { c: Competitor; disabled: boolean; onDo
 
 function PerCompetitor({ s, disabled, onState }: { s: CompetitorsState; disabled: boolean; onState: (s: CompetitorsState) => void }) {
   const [pasteFor, setPasteFor] = useState<string | null>(null);
-  if (!s.competitors.length) return null;
   return (
     <section className="card comp-card">
-      <h3>แอดรายเจ้า</h3>
+      <h3>แอดรายเจ้า <span className="muted comp-small">(ผลจากขั้น ③ · ดูอย่างเดียว · ดึงไม่ได้ วางข้อความเองได้)</span></h3>
+      {!s.competitors.length && <Need text="ยังไม่มีคู่แข่ง — ทำขั้น ② ก่อน" />}
       {s.competitors.map((c) => {
         const x = s.scans[c.pageId];
         const fresh = new Set(x?.newIds ?? []);
@@ -808,8 +849,8 @@ export default function CompetitorsPage() {
           <>
             <Business value={s.business} disabled={saving} onSave={(v) => act("/api/competitors", { business: v })} />
             <Setup s={s} disabled={saving || s.running?.kind === "scan" || s.running?.kind === "find"} save={(p) => act("/api/competitors", p)} onIdeas={() => act("/api/competitors/keywords")} onFind={() => act("/api/competitors/find")} />
-            <ScanBar s={s} claude={claude} onScan={() => act("/api/competitors/scan")} onSummary={() => act("/api/competitors/summary")} />
-            <Summary s={s} />
+            <ScanBar s={s} claude={claude} onScan={() => act("/api/competitors/scan")} />
+            <Summary s={s} onSummary={() => act("/api/competitors/summary")} />
             <CopyIdeas s={s} onRun={() => act("/api/competitors/copy")} onImages={() => act("/api/competitors/images")} onVideos={() => act("/api/competitors/videos")} />
             <PerCompetitor s={s} disabled={saving || s.running?.kind === "scan"} onState={setS} />
           </>

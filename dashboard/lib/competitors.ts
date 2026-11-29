@@ -7,7 +7,7 @@ import { findPages, keywordAds, keywordLooseAds, openBrowser, pageAds, parsePast
 import { runCreator } from "./creator";
 import type {
   Angle, Competitor, CompetitorAd, CompetitorCopy, CompetitorScan, CompetitorsState, CompetitorSummary, CopyInterest,
-  KeywordHit, KeywordIdeas, KeywordScan, Longest, PageCandidate, SummaryRow,
+  HitText, KeywordHit, KeywordIdeas, KeywordScan, Longest, PageCandidate, SummaryRow,
 } from "./competitorsTypes";
 
 /** หน้าวิเคราะห์คู่แข่ง — เก็บค่าตั้ง + ผลสแกนรอบล่าสุดใน data/competitors.json (ข้อมูลสาธารณะจาก Ad Library ไม่มี token)
@@ -92,7 +92,8 @@ function longestOf(ads: CompetitorAd[]): Longest | null {
 
 function view(s: Stored): CompetitorsState {
   const scans = Object.fromEntries(Object.entries(s.scans).map(([k, v]) => [k, { ...v, longest: v.status === "ok" ? longestOf(v.ads) : null }]));
-  return { ...s, scans, running: gc.__adsCompetitorsRun ?? null };
+  const hits = s.hits.map(({ texts: _t, ...h }) => h);   // ตัดข้อความแอดออก (หนัก · หน้าเว็บถามซ้ำทุก 3 วิ)
+  return { ...s, scans, hits, othersReady: othersOf(s).length, running: gc.__adsCompetitorsRun ?? null };
 }
 
 export async function getCompetitors(): Promise<CompetitorsState> {
@@ -252,8 +253,10 @@ async function searchKeywords(browser: Awaited<ReturnType<typeof openBrowser>>, 
     kwScans.push({ keyword: k, at: now(), total: r.ok ? r.total : null, error: r.ok ? null : r.error, ...(loose ? { loose } : {}) });
     if (r.ok) for (const a of r.ads) {
       if (!a.pageId || mine.has(a.pageId)) continue;
-      const h = hits.get(a.pageId) ?? { pageId: a.pageId, name: a.pageName, ads: 0, keyword: k, sample: a.body.split("\n")[0].slice(0, 140) };
+      const h = hits.get(a.pageId) ?? { pageId: a.pageId, name: a.pageName, ads: 0, keyword: k, sample: a.body.split("\n")[0].slice(0, 140), texts: [] as HitText[] };
       h.ads++;
+      if (a.body.trim() && (h.texts?.length ?? 0) < TEXTS_PER_HIT && !h.texts?.some((t) => t.text === clip(a.body, 900)))
+        h.texts?.push({ text: clip(a.body, 900), start: a.start, cta: a.cta });
       hits.set(a.pageId, h);
     }
     await sleep(PAUSE_MS);
@@ -277,13 +280,29 @@ const HITS_FOR_JUDGE = 200;   // ค้นแบบหลวม 8 คำเจ�
 
 export async function startFind(): Promise<{ ok: true; state: CompetitorsState } | { ok: false; error: string }> {
   const s = await load();
-  if (!s.keywords.length) return { ok: false, error: "ยังไม่มีคำค้น — เพิ่มคำค้น หรือกด ✨ ให้ Claude คิดคำค้น ก่อน" };
-  if (!begin("find", "กำลังเปิด Chrome…")) return { ok: false, error: busyText() };
+  if (!s.keywords.length && !s.business.trim()) return { ok: false, error: "ใส่และบันทึก \"ธุรกิจของเรา\" ก่อน — AI ใช้คิดคำค้นเพื่อหาคู่แข่ง" };
+  if (!begin("find", s.keywords.length ? "กำลังเปิด Chrome…" : "Claude กำลังคิดคำค้นจากธุรกิจของเรา…")) return { ok: false, error: busyText() };
   void runFind().catch(() => {}).finally(() => { gc.__adsCompetitorsRun = null; });
   return { ok: true, state: view(s) };
 }
 
+/** ยังไม่มีคำค้น → Claude คิดจากธุรกิจ (ปุ่ม ✨ เดิม) แล้วใช้ทั้งหมดเป็นคำค้น (ผู้ใช้สั่ง 29/11 · flow ขั้น ②) */
+async function autoKeywords(): Promise<boolean> {
+  await runKeywordIdeas();
+  const s = await load();
+  const words = [...new Set((s.keywordIdeas?.items ?? []).map((x) => x.keyword.replace(/["“”]/g, "").trim()))]
+    .filter((k) => k.length >= 2 && k.length <= 60).slice(0, MAX_KEYWORDS);
+  if (!words.length) {
+    await update((x) => { x.hitsJudgeError = `Claude คิดคำค้นไม่สำเร็จ: ${x.keywordIdeasError ?? "ไม่ได้คำค้นกลับมา"}`; });
+    return false;
+  }
+  await update((x) => { x.keywords = words; });
+  return true;
+}
+
 async function runFind() {
+  if (!(await load()).keywords.length && !(await autoKeywords())) return;
+  step("กำลังเปิด Chrome…");
   const cfg = await load();
   let browser;
   try {
@@ -345,6 +364,13 @@ export async function startSummary(): Promise<{ ok: true; state: CompetitorsStat
 const clip = (t: string, n: number) => (t.length > n ? t.slice(0, n) + "…" : t);
 
 const ADS_PER_COMPETITOR = 15;
+const TEXTS_PER_HIT = 3;      // ข้อความแอดที่เก็บต่อเพจจากคำค้น (ผู้ใช้เลือก 29/11)
+const OTHERS_MAX = 15;        // เพจ ✅ จากคำค้นที่ส่งให้ Claude สูงสุด
+/** เพจที่ Claude คัดว่า ✅ น่าจะคู่แข่ง · ยังไม่ได้เพิ่มเป็นคู่แข่ง · มีข้อความแอดเก็บไว้ (flow: สแกนคำค้น → ขั้น ④ สรุป) */
+function othersOf(s: Stored): KeywordHit[] {
+  const mine = new Set(s.competitors.map((c) => c.pageId));
+  return s.hits.filter((h) => h.verdict === "yes" && !mine.has(h.pageId) && h.texts?.length).slice(0, OTHERS_MAX);
+}
 const withAdsOf = (s: Stored) =>
   s.competitors.map((c) => s.scans[c.pageId]).filter((x): x is CompetitorScan => !!x && x.status === "ok" && x.ads.length > 0);
 
@@ -356,7 +382,9 @@ const adsInput = (s: Stored, withAds: CompetitorScan[]) => ({
     ads: c.ads.slice(0, ADS_PER_COMPETITOR).map((a) => ({ start: a.start, text: clip(a.body, 900), title: a.title, cta: a.cta, copies: a.copies })),
   })),
   competitors_without_ads: s.competitors.filter((c) => s.scans[c.pageId]?.status === "none").map((c) => c.name),
+  other_advertisers: othersOf(s).map((h) => ({ page_id: h.pageId, name: h.name, found_by_keyword: h.keyword, ads: h.texts ?? [] })),
 });
+const NO_ADS = "ยังไม่มีแอดให้ Claude อ่าน — ทำขั้น ③ สแกน Ad Library ก่อน (หรือกด 🔍 ให้ AI หาคู่แข่ง แล้วสแกน)";
 
 /** เขียนข้อมูลลงไฟล์ชั่วคราว → เรียก server.py → ลบไฟล์ */
 async function runWithFile<T>(flag: string, input: unknown, timeout: number): Promise<T> {
@@ -374,8 +402,9 @@ async function runWithFile<T>(flag: string, input: unknown, timeout: number): Pr
 async function runSummary() {
   const s = await load();
   const withAds = withAdsOf(s);
-  if (!withAds.length) {
-    await update((x) => { x.summary = null; x.summaryError = "ยังไม่มีแอดคู่แข่งให้สรุป — สแกนก่อน หรือวางข้อความเอง"; });
+  const others = othersOf(s).length;
+  if (!withAds.length && !others) {
+    await update((x) => { x.summary = null; x.summaryError = NO_ADS; });
     return;
   }
   try {
@@ -387,7 +416,7 @@ async function runSummary() {
     }
     const names = new Map(withAds.map((c) => [c.pageId, c.name]));
     const rows: SummaryRow[] = (r.rows ?? []).filter((x) => names.has(x.page_id)).map((x) => ({ pageId: x.page_id, name: names.get(x.page_id)!, hooks: x.hooks, offer: x.offer }));
-    const summary: CompetitorSummary = { at: now(), model: r.model ?? "", rows, angles: r.angles ?? [], note: r.note ?? "" };
+    const summary: CompetitorSummary = { at: now(), model: r.model ?? "", rows, angles: r.angles ?? [], note: r.note ?? "", others };
     await update((x) => { x.summary = summary; x.summaryError = null; });
   } catch (e) {
     await update((x) => { x.summaryError = (e as Error).message; });
@@ -412,6 +441,7 @@ async function runKeywordIdeas() {
     business: s.business,
     competitors: s.competitors.map((c) => c.name),
     keywords: s.keywords,
+    competitor_ads: withAdsOf(s).map((c) => ({ page: c.name, first_lines: c.ads.slice(0, 3).map((a) => a.body.split("\n")[0].slice(0, 140)) })),
     found_last_time: s.hits.slice(0, HITS_FOR_KEYWORDS).map((h) => ({ page: h.name, keyword: h.keyword, ads: h.ads, first_line: h.sample, ...(h.verdict ? { claude_said_competitor: h.verdict === "yes" } : {}) })),
   };
   try {
@@ -432,8 +462,8 @@ async function runKeywordIdeas() {
 
 export async function startCopy(): Promise<{ ok: true; state: CompetitorsState } | { ok: false; error: string }> {
   const s = await load();
-  if (!withAdsOf(s).length) return { ok: false, error: "ยังไม่มีแอดคู่แข่งให้ Claude อ่าน — สแกนก่อน หรือวางข้อความเอง" };
-  if (!begin("copy", "Claude กำลังคิดความสนใจ + คำโฆษณา…")) return { ok: false, error: busyText() };
+  if (!withAdsOf(s).length && !othersOf(s).length) return { ok: false, error: NO_ADS };
+  if (!begin("copy", s.summary ? "Claude กำลังคิดความสนใจ + คำโฆษณา…" : "ยังไม่มีผลสรุป — Claude กำลังสรุปขั้น ④ ให้ก่อน…")) return { ok: false, error: busyText() };
   void runCopy().catch(() => {}).finally(() => { gc.__adsCompetitorsRun = null; });
   return { ok: true, state: view(await load()) };
 }
@@ -445,8 +475,13 @@ type CopyOut = {
 };
 
 async function runCopy() {
+  if (!(await load()).summary) {   // flow: ④ สรุป → ⑤ คำโฆษณา · สรุปไม่ได้ก็คิดต่อ (Claude หามุมเอง)
+    await runSummary();
+    step("Claude กำลังคิดความสนใจ + คำโฆษณา…");
+  }
   const s = await load();
   const withAds = withAdsOf(s);
+  const others = othersOf(s);
   // มุมจากผลสรุปเดิม (ถ้ามี) → 3 ชุดแรกเล่นตามมุมเหล่านี้ · ไม่มีก็ให้ Claude หามุมเอง
   const input = { ...adsInput(s, withAds), earlier_summary: s.summary ? { angles: s.summary.angles, note: s.summary.note } : null };
   try {
@@ -457,7 +492,7 @@ async function runCopy() {
     }
     const copy: CompetitorCopy = {
       at: now(), model: r.model ?? "", why: r.why ?? "",
-      adsUsed: withAds.reduce((n, c) => n + Math.min(c.ads.length, ADS_PER_COMPETITOR), 0),
+      adsUsed: withAds.reduce((n, c) => n + Math.min(c.ads.length, ADS_PER_COMPETITOR), 0) + others.reduce((n, h) => n + (h.texts?.length ?? 0), 0),
       interests: r.interests ?? [], missed: r.missed ?? [], reach: r.reach ?? null, searchError: r.search_error ?? null,
       sets: (r.ads ?? []).map((a) => ({
         kind: a.kind === "fix" ? "fix" : "new", angle: a.angle, primary: a.primary, headline: a.headline,

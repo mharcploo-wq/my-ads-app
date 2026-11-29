@@ -51,7 +51,11 @@ export interface KeywordHit {
   /** ปุ่ม 🔍 หาคู่แข่งจากคำค้น — Claude คัด: yes = น่าจะคู่แข่ง · no = ไม่เกี่ยว · ไม่มี = ยังไม่ได้คัด (เช่น เจอจาก 🔄 รีเฟรช) */
   verdict?: "yes" | "no";
   why?: string;
+  /** ข้อความแอดของเพจนี้จากผลค้นคำค้น (ไม่เกิน 3 แอด) — Claude ขั้น ④⑤ อ่านเฉพาะเพจที่ได้ป้าย ✅
+   *  เก็บในไฟล์เท่านั้น ไม่ส่งให้หน้าเว็บ (หน้าเว็บดู othersReady แทน) */
+  texts?: HitText[];
 }
+export interface HitText { text: string; start: string | null; cta: string | null }
 
 /** loose = วลีตรงตัวไม่เจอเลย เลยค้นแบบมีครบทุกคำแทน (ผลปนมากกว่า) */
 export interface KeywordScan { keyword: string; at: string; total: number | null; error: string | null; loose?: boolean }
@@ -70,6 +74,7 @@ export interface CompetitorSummary {
   rows: SummaryRow[];
   angles: Angle[];
   note: string;               // ข้อสังเกตรวม 1–2 ประโยค
+  others?: number;            // เพจ ✅ จากคำค้น (ยังไม่ได้เป็นคู่แข่ง) ที่ Claude อ่านแอดด้วย
 }
 
 /** ปุ่ม ✨ คิดความสนใจ + คำโฆษณา 5 ชุด — ความสนใจค้นจากคลังจริงของ Meta (id ใช้ตั้งกลุ่มเป้าหมายได้) */
@@ -155,6 +160,8 @@ export interface CompetitorsState {
   /** ปุ่ม 🔍 หาคู่แข่งจากคำค้น — รอบที่ Claude คัดเพจล่าสุด (ป้ายอยู่ใน hits[].verdict) · คัดไม่ได้ = Error (ยังเห็นรายการเพจ) */
   hitsJudge?: { at: string; model: string } | null;
   hitsJudgeError?: string | null;
+  /** เพจ ✅ จากคำค้นที่มีข้อความแอดให้ Claude อ่าน (แอปนับตอนส่งให้หน้าเว็บ ไม่เก็บในไฟล์) */
+  othersReady?: number;
   /** กำลังทำงานอยู่ (สแกน / สรุป / คิดคำโฆษณา / คิด prompt ภาพ / หาคู่แข่งจากคำค้น) — หน้าเว็บถามซ้ำทุก 3 วิ จนเป็น null */
   running: { kind: "scan" | "summary" | "copy" | "image" | "video" | "keywords" | "find"; step: string; startedAt: string } | null;
 }
