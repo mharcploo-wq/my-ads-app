@@ -465,6 +465,33 @@ img.fbp-av { object-fit: cover; }
 .in-table .in-sp, .in-table tr.in-l1 td.in-sp { background: #16202d; border-left: 1px solid #2f4d74; }
 .in-table td.in-sp, .in-table tfoot td { font-weight: 600; }
 .in-table tr.in-rest td.l { color: var(--text-muted); }
+/* ตรึงคอลัมน์ชื่อ (ซ้าย) + ROAS (ขวา) — ตารางกว้างเกินจอ เลื่อนแล้วยังเห็นทั้งคู่ */
+@media (min-width: 900px) {
+  .in-table th:first-child, .in-table td.l:not([colspan]) { position: sticky; left: 0; z-index: 1; background: var(--surface-1); }
+  .in-table tbody tr:hover td.l:not([colspan]) { background: var(--surface-2); }
+  .in-table .in-roas { position: sticky; right: 0; z-index: 1; }
+  .in-table .in-name { max-width: 380px; }
+  .in-stick { position: sticky; left: 8px; display: inline-block; }
+}
+.in-tbox { position: relative; }
+.btn.in-sm { padding: 2px 8px; font-size: 12px; }
+.in-sale { display: inline-flex; gap: 6px; align-items: center; }
+.in-src { border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; color: var(--text-muted); font-weight: 400; }
+.in-src.meta { color: #8ab8f0; border-color: #2f4d74; }
+.in-pop { position: absolute; right: 8px; z-index: 6; width: 400px; max-width: calc(100% - 16px); background: var(--surface-2); border: 1px solid #2f4d74; border-radius: 10px; padding: 12px 14px; box-shadow: 0 12px 32px rgba(0,0,0,.6); font-size: 12.5px; }
+.in-pop-h { display: flex; gap: 8px; justify-content: space-between; margin-bottom: 6px; }
+.in-pop-h b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.in-x { background: none; border: 0; color: var(--text-muted); cursor: pointer; padding: 0 2px; }
+.in-pop .hint { color: var(--text-muted); margin: 4px 0; }
+.in-pop-l { max-height: 220px; overflow-y: auto; }
+.in-pop-r { display: flex; gap: 10px; align-items: center; padding: 4px 0; }
+.in-pop-r > span { width: 118px; color: var(--text-secondary); }
+.in-pop-r > .btn { margin-left: auto; }
+.in-pop-r.off, .in-pop-r.off > span { color: var(--text-muted); }
+.in-pop-f { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--border); margin-top: 8px; padding-top: 10px; }
+.in-pop-f input { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; font: inherit; min-width: 0; }
+.in-pop-f #sale-amount { flex: 1; }
+.in-pop-e { color: #ff8a8a; margin-top: 8px; }
 .in-spbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 4px 10px; font-size: 12.5px; }
 .in-spbar input { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font: inherit; }
 .in-spout { margin: 8px 4px 2px; font-size: 12.5px; color: var(--text-secondary); }

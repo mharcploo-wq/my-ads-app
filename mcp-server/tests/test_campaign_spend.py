@@ -209,6 +209,34 @@ def test_child_failure_is_an_error_not_partial(server, meta, level):
     assert not r["success"] and "amount_spent" not in r
 
 
+def bought(*pairs):
+    return [{"action_type": t, "value": v} for t, v in pairs]
+
+
+def test_purchase_value_is_asked_and_not_double_counted(server, meta):
+    # Meta ส่งการซื้อเดียวกันมาหลายชนิดซ้อนกัน → ใช้ omni_purchase ตัวเดียว
+    meta.replies = [Resp({"data": [
+        {"campaign_id": "1", "spend": "100", "action_values": bought(
+            ("offsite_conversion.fb_pixel_purchase", "400"), ("purchase", "400"), ("omni_purchase", "450.25"), ("add_to_cart", "999"))},
+        {"campaign_id": "2", "spend": "50", "action_values": bought(("add_to_cart", "999"))}]})]
+    r = server.campaign_spend(spec(server))
+    assert "action_values" in meta.calls[0][1]["fields"].split(",")
+    assert r["purchase_value"] == {"1": 450.25}   # แคมเปญ 2 ไม่มีการซื้อ → ไม่มี key (ไม่ใช่ 0)
+
+
+def test_purchase_value_falls_back_to_pixel(server, meta):
+    meta.replies = [Resp({"data": [{"campaign_id": "1", "spend": "1", "action_values": bought(("offsite_conversion.fb_pixel_purchase", "70"))}]})]
+    assert server.campaign_spend(spec(server))["purchase_value"] == {"1": 70.0}
+
+
+def test_purchase_value_of_children_only_for_rows_in_table(server, meta):
+    tree(meta)
+    meta.kids["adset"].body["data"][0]["action_values"] = bought(("omni_purchase", "300"))
+    meta.kids["adset"].body["data"][1]["action_values"] = bought(("omni_purchase", "80"))
+    r = server.campaign_spend(spec(server, campaign_ids=["1"], adset_ids=["11"], ad_ids=["111"]))
+    assert r["purchase_value"] == {"11": 300.0}
+
+
 def test_token_never_leaks_in_network_error(server, meta):
     meta.replies = [requests.ConnectionError(f"url: /insights?access_token={FAKE_TOKEN}")]
     r = server.campaign_spend(spec(server))

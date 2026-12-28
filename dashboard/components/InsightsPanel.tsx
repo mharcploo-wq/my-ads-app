@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import InsightsTable, { useOpenRows } from "./InsightsTable";
 import InsightsTrend from "./InsightsTrend";
 import { fmt } from "@/lib/calc";
@@ -104,13 +104,15 @@ export default function InsightsPanel() {
     }
   };
 
-  const loadSpend = async (since: string, until: string) => {
-    const key = `${account}|${range}|${who}`;
-    setSpend({ busy: true, res: null, err: null, key });
-    // เปลี่ยนพอร์ต/ตัวกรองแล้วกดใหม่ระหว่างรอ → คำตอบของคำขอเก่าต้องไม่ทับ
-    const done = (res: SpendRange | null, err: string | null) => setSpend((s) => (s.key === key ? { busy: false, res, err, key } : s));
+  // reuse = เพิ่ม/ลบยอดขายแล้วคิด ROAS ใหม่จากผล Meta ชุดเดิม (ตารางเดิมค้างไว้ระหว่างรอ)
+  const spendSeq = useRef(0);
+  const loadSpend = async (since: string, until: string, reuse = false) => {
+    const key = `${account}|${range}|${who}`, seq = ++spendSeq.current;
+    if (!reuse) setSpend({ busy: true, res: null, err: null, key });
+    // กดใหม่ระหว่างรอ → คำตอบของคำขอเก่าต้องไม่ทับ
+    const done = (res: SpendRange | null, err: string | null) => { if (seq === spendSeq.current) setSpend((s) => ({ busy: false, res: res ?? (reuse ? s.res : null), err, key })); };
     try {
-      const r = await fetch("/api/insights/spend", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ range, who, account, since, until }) });
+      const r = await fetch("/api/insights/spend", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ range, who, account, since, until, reuse }) });
       const j = await r.json();
       if (!j.ok) throw new Error(j.error);
       const res = j.result as SpendRange;
@@ -266,16 +268,17 @@ export default function InsightsPanel() {
           <div className="card" style={{ padding: "8px 10px" }}>
             {pick && (
               <form className="in-spbar" onSubmit={(e) => { e.preventDefault(); loadSpend(pick.since, pick.until); }}>
-                <b>ยอดใช้จ่ายตามวันที่เลือก</b>
+                <b>ยอดใช้จ่าย · ยอดขาย · ROAS ตามวันที่เลือก</b>
                 <input type="date" aria-label="วันเริ่ม" required disabled={spendHere?.busy} value={pick.since} onChange={(e) => setDates({ since: e.target.value, until: pick.until })} />
                 <span>–</span>
                 <input type="date" aria-label="วันจบ" required disabled={spendHere?.busy} value={pick.until} onChange={(e) => setDates({ since: pick.since, until: e.target.value })} />
                 <button className="btn" disabled={spendHere?.busy}>{spendHere?.busy ? "กำลังดึง…" : "ดูยอด"}</button>
-                {spendHere?.res && <span className="num">รวม <b>{b2(spendHere.res.total)}</b></span>}
+                {spendHere?.res && <span className="num">ใช้จ่ายรวม <b>{b2(spendHere.res.total)}</b></span>}
               </form>
             )}
             {spendHere?.err && <div className="banner in-err">✕ {spendHere.err}</div>}
-            <InsightsTable rows={view.campaigns} open={rows.open} onToggle={rows.toggle} spend={spendHere?.res ?? null} />
+            <InsightsTable rows={view.campaigns} open={rows.open} onToggle={rows.toggle} spend={spendHere?.res ?? null}
+              onSales={async () => { if (spendHere?.res) await loadSpend(spendHere.res.since, spendHere.res.until, true); }} />
             {spendHere?.res && spendHere.res.outside.campaigns > 0 && (
               <div className="in-spout num">อีก {spendHere.res.outside.campaigns} แคมเปญนอกตารางใช้ไป <b>{b2(spendHere.res.outside.amount)}</b> ในวันที่เลือก (นับในยอดรวมด้านบนแล้ว)</div>
             )}

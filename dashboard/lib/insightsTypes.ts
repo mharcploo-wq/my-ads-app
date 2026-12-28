@@ -111,8 +111,13 @@ export interface InsightsData {
 
 export type InsightsResponse = InsightsData | { ok: false; error: string; sources?: InsightsSource[]; account?: string | null };
 
+/** ยอดขายที่กรอกเอง 1 รายการ (data/sales.json) */
+export interface SaleEntry { id: string; campaign_id: string; date: string; amount: number }
+/** ยอดขายของ 1 แถวในช่วงวันที่เลือก — Meta มียอด = ใช้ของ Meta อย่างเดียว (ไม่บวกยอดที่กรอก กันนับซ้ำ) */
+export interface RowSales { amount: number; source: "meta" | "manual"; roas: number | null }   // roas null = ไม่ได้ใช้เงินในช่วงนี้
+
 /** ยอดใช้จ่ายจริงตามวันที่เลือก (server.py campaign_spend) — ยอดรวมทุกตัวคิดที่ server.py */
-export interface SpendRange {
+export interface SpendResult {
   success: boolean;
   error?: string;
   since: string;
@@ -122,6 +127,14 @@ export interface SpendRange {
   table_total: number;
   outside: { campaigns: number; amount: number };     // แคมเปญที่ใช้เงินในวันที่เลือก แต่ไม่มีแถวในตาราง
   total: number;                                      // ในตาราง + นอกตาราง
+  purchase_value: Record<string, number>;             // id → มูลค่าการซื้อที่ Meta นับได้ (เฉพาะแถวที่มียอด)
+}
+
+/** + ยอดขายและ ROAS (lib/roas.ts คิดที่ server) */
+export interface SpendRange extends SpendResult {
+  sales: Record<string, RowSales>;                    // เฉพาะแถวที่มียอดขาย
+  sales_total: { campaigns: number; amount: number; roas: number | null } | null;   // เฉพาะแคมเปญที่มียอดขายแล้ว · null = ยังไม่มีเลย
+  entries: Record<string, (SaleEntry & { in_range: boolean })[]>;   // id แคมเปญ → ยอดที่กรอกไว้ทั้งหมด เรียงตามวันที่
 }
 
 /** ผลสรุปจาก Claude (ปุ่ม ✨) */
