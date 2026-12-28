@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
-import type { Node, Rank, Sev } from "@/lib/insightsTypes";
+import type { Node, Rank, Sev, SpendRange } from "@/lib/insightsTypes";
 import { AGENTS } from "@/lib/types";
+import { fmt } from "@/lib/calc";
 import { SEV } from "@/lib/insightsTypes";
 
 const b2 = (v: number | null) => (v === null ? "—" : `฿${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -17,7 +18,7 @@ function Dots({ r }: { r: NonNullable<Node["ranking"]> }) {
 }
 
 /** ตาราง แคมเปญ → ชุดโฆษณา → โฆษณา (เจาะลงได้) — ตัวเลขทั้งหมดคิดที่ server */
-export default function InsightsTable({ rows, open, onToggle }: { rows: Node[]; open: Set<string>; onToggle: (id: string) => void }) {
+export default function InsightsTable({ rows, open, onToggle, spend }: { rows: Node[]; open: Set<string>; onToggle: (id: string) => void; spend: SpendRange | null }) {
   const out: React.ReactNode[] = [];
   const walk = (n: Node, depth: number) => {
     const kids = n.children.length > 0;
@@ -47,6 +48,7 @@ export default function InsightsTable({ rows, open, onToggle }: { rows: Node[]; 
         <td>{b2(n.m.link_cpc)}</td>
         <td>{b2(n.m.cpm)}</td>
         <td>{n.ranking ? <Dots r={n.ranking} /> : ""}</td>
+        <td className="in-sp">{n.level === "campaign" ? b2(spend?.amount_spent[n.id] ?? null) : ""}</td>
       </tr>,
     );
     if (on) n.children.forEach((c) => walk(c, depth + 1));
@@ -60,9 +62,11 @@ export default function InsightsTable({ rows, open, onToggle }: { rows: Node[]; 
           <tr>
             <th className="l">ชื่อ</th><th>ผลลัพธ์</th><th>ต้นทุน/ผลลัพธ์</th><th>ใช้ไป</th><th>การแสดงผล</th><th>การเข้าถึง</th>
             <th>ความถี่</th><th>CTR ลิงก์</th><th>CPC ลิงก์</th><th>CPM</th><th title="คุณภาพ · การมีส่วนร่วม · conversion">อันดับ Meta</th>
+            <th className="in-sp" title="ยอดใช้จ่ายจริงจาก Meta ระดับแคมเปญ ตามวันที่เลือกเหนือตาราง">ใช้จ่าย<br />{spend ? `${fmt.dateShort(spend.since)} – ${fmt.dateShort(spend.until)}` : "ตามวันที่เลือก"}</th>
           </tr>
         </thead>
         <tbody>{out}</tbody>
+        {spend && <tfoot><tr><td className="l" colSpan={11}>รวม {rows.length} แคมเปญในตาราง</td><td className="in-sp">{b2(spend.table_total)}</td></tr></tfoot>}
       </table>
     </div>
   );

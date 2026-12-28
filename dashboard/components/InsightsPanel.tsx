@@ -4,7 +4,7 @@ import InsightsTable, { useOpenRows } from "./InsightsTable";
 import InsightsTrend from "./InsightsTrend";
 import { fmt } from "@/lib/calc";
 import {
-  AiSummary, DailyPoint, DEFAULT_RANGE, InsightsData, InsightsResponse, InsightsSource, Metrics, RANGES, RangeKey, SEV, Sev, WhoKey,
+  AiSummary, DailyPoint, DEFAULT_RANGE, InsightsData, InsightsResponse, InsightsSource, Metrics, RANGES, RangeKey, SEV, Sev, SpendRange, WhoKey,
 } from "@/lib/insightsTypes";
 import { AGENTS, PREFIXES } from "@/lib/types";
 
@@ -55,6 +55,8 @@ export default function InsightsPanel() {
   const [metric, setMetric] = useState<MetricKey>("spend");
   const [showRules, setShowRules] = useState(false);
   const [ai, setAi] = useState<{ busy: boolean; res: AiSummary | null; err: string | null; key: string }>({ busy: false, res: null, err: null, key: "" });
+  const [dates, setDates] = useState<{ since: string; until: string } | null>(null);   // null = ใช้ช่วงเดียวกับตาราง
+  const [spend, setSpend] = useState<{ busy: boolean; res: SpendRange | null; err: string | null; key: string }>({ busy: false, res: null, err: null, key: "" });
   const rows = useOpenRows();
 
   const setAccount = (id: string) => {
@@ -102,6 +104,22 @@ export default function InsightsPanel() {
     }
   };
 
+  const loadSpend = async (since: string, until: string) => {
+    const key = `${account}|${range}|${who}`;
+    setSpend({ busy: true, res: null, err: null, key });
+    // เปลี่ยนพอร์ต/ตัวกรองแล้วกดใหม่ระหว่างรอ → คำตอบของคำขอเก่าต้องไม่ทับ
+    const done = (res: SpendRange | null, err: string | null) => setSpend((s) => (s.key === key ? { busy: false, res, err, key } : s));
+    try {
+      const r = await fetch("/api/insights/spend", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ range, who, account, since, until }) });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error);
+      const res = j.result as SpendRange;
+      done(res.success ? res : null, res.success ? null : res.error ?? "อ่านยอดใช้จ่ายไม่สำเร็จ");
+    } catch (e) {
+      done(null, (e as Error).message);
+    }
+  };
+
   // พอร์ตที่ต้องการดู (ว่าง = พอร์ตหลัก) — ข้อมูลของพอร์ตอื่นที่ยังค้างอยู่ไม่ถูกแสดงระหว่างโหลด
   const want = account || sources.find((s) => s.main)?.id;
   const view = data && data.range === range && data.who === who && (!want || data.account.id === want) ? data : null;
@@ -109,6 +127,8 @@ export default function InsightsPanel() {
   const trend = useMemo(() => view ? { dates: view.daily.map((d) => d.date), values: view.daily.map(METRIC[metric].get) } : null, [view, metric]);
   const rangeLabel = RANGES.find((r) => r.key === range)?.label ?? range;
   const aiHere = ai.key === `${account}|${range}|${who}`;
+  const spendHere = spend.key === `${account}|${range}|${who}` ? spend : null;
+  const pick = dates ?? view?.period ?? null;
 
   return (
     <>
@@ -244,7 +264,21 @@ export default function InsightsPanel() {
 
           <div className="section-title"><h2>แคมเปญ → ชุดโฆษณา → โฆษณา</h2><span className="sub">กด ▸ เพื่อเจาะลง · ⛔▲⚠ = มีคำแนะนำ · ↗ เปิดใน Ads Manager</span></div>
           <div className="card" style={{ padding: "8px 10px" }}>
-            <InsightsTable rows={view.campaigns} open={rows.open} onToggle={rows.toggle} />
+            {pick && (
+              <form className="in-spbar" onSubmit={(e) => { e.preventDefault(); loadSpend(pick.since, pick.until); }}>
+                <b>ยอดใช้จ่ายตามวันที่เลือก</b>
+                <input type="date" aria-label="วันเริ่ม" required disabled={spendHere?.busy} value={pick.since} onChange={(e) => setDates({ since: e.target.value, until: pick.until })} />
+                <span>–</span>
+                <input type="date" aria-label="วันจบ" required disabled={spendHere?.busy} value={pick.until} onChange={(e) => setDates({ since: pick.since, until: e.target.value })} />
+                <button className="btn" disabled={spendHere?.busy}>{spendHere?.busy ? "กำลังดึง…" : "ดูยอด"}</button>
+                {spendHere?.res && <span className="num">รวม <b>{b2(spendHere.res.total)}</b></span>}
+              </form>
+            )}
+            {spendHere?.err && <div className="banner in-err">✕ {spendHere.err}</div>}
+            <InsightsTable rows={view.campaigns} open={rows.open} onToggle={rows.toggle} spend={spendHere?.res ?? null} />
+            {spendHere?.res && spendHere.res.outside.campaigns > 0 && (
+              <div className="in-spout num">อีก {spendHere.res.outside.campaigns} แคมเปญนอกตารางใช้ไป <b>{b2(spendHere.res.outside.amount)}</b> ในวันที่เลือก (นับในยอดรวมด้านบนแล้ว)</div>
+            )}
             <div className="hint" style={{ margin: "8px 4px 2px" }}>
               แสดง {view.campaigns.length} แคมเปญที่มีค่าใช้จ่ายในช่วงนี้
               {view.idle.some((x) => x.agent) && <> · แคมเปญของ agent ที่ยังไม่ใช้เงินในช่วงนี้: {view.idle.filter((x) => x.agent).slice(0, 4).map((x) => x.name).join(", ")}</>}

@@ -111,6 +111,18 @@ export interface InsightsData {
 
 export type InsightsResponse = InsightsData | { ok: false; error: string; sources?: InsightsSource[]; account?: string | null };
 
+/** ยอดใช้จ่ายจริงตามวันที่เลือก (server.py campaign_spend) — ยอดรวมทุกตัวคิดที่ server.py */
+export interface SpendRange {
+  success: boolean;
+  error?: string;
+  since: string;
+  until: string;
+  amount_spent: Record<string, number>;               // campaign_id → บาท (เฉพาะแถวในตาราง)
+  table_total: number;
+  outside: { campaigns: number; amount: number };     // แคมเปญที่ใช้เงินในวันที่เลือก แต่ไม่มีแถวในตาราง
+  total: number;                                      // ในตาราง + นอกตาราง
+}
+
 /** ผลสรุปจาก Claude (ปุ่ม ✨) */
 export interface AiSummary {
   success: boolean;

@@ -462,6 +462,11 @@ img.fbp-av { object-fit: cover; }
 .in-rank i.above { background: var(--good); border-color: var(--good); }
 .in-rank i.average { background: var(--text-muted); border-color: var(--text-muted); }
 .in-rank i.below { background: var(--critical); border-color: var(--critical); }
+.in-table .in-sp, .in-table tr.in-l1 td.in-sp { background: #16202d; border-left: 1px solid #2f4d74; }
+.in-table td.in-sp, .in-table tfoot td { font-weight: 600; }
+.in-spbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 4px 10px; font-size: 12.5px; }
+.in-spbar input { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font: inherit; }
+.in-spout { margin: 8px 4px 2px; font-size: 12.5px; color: var(--text-secondary); }
 .in-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 1000px) { .in-two { grid-template-columns: 1fr; } }
 .in-hm { display: grid; grid-template-columns: 64px repeat(3, 1fr); gap: 2px; font-size: 12px; }

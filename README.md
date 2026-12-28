@@ -235,6 +235,21 @@ npm run dev                        # → http://localhost:3100
 
 สร้างไอคอนบนหน้าจอใหม่ (ถ้าหาย): คลิกขวา `launcher/AdsControl.vbs` → Send to → Desktop (create shortcut) แล้วเปลี่ยนไอคอนเป็น `launcher/ads-control.ico`
 
+## ยอดใช้จ่ายตามวันที่เลือก (หน้า "วิเคราะห์โฆษณา")
+
+เลือกวันเริ่ม–วันจบเหนือตารางแคมเปญแล้วกด **ดูยอด** → คอลัมน์ขวาสุดแสดงยอดใช้จ่ายจริงจาก Meta Insights ราย `campaign_id`
+- `server.py --campaign-spend-json` (`campaign_spend()`) เป็นคนดึงและคิดยอดรวม · อ่านอย่างเดียว · ย้อนหลังได้ 37 เดือน
+- token จาก `.env.claude`: บัญชีหลักใช้ `META_ACCESS_TOKEN` · บัญชีอื่นใช้ `META_PORTFOLIO_n_TOKEN` ที่ตั้งคู่กับบัญชีนั้น
+- แคมเปญที่ใช้เงินในวันที่เลือกแต่ไม่มีแถวในตาราง จะบอกยอดแยกใต้ตาราง
+
+## เทสต์
+
+```bash
+cd mcp-server
+pip install -r requirements-dev.txt
+python -m pytest        # ใช้ข้อมูลจำลอง ไม่เรียก Meta
+```
+
 ## Audit log
 
 ทุกการเรียก tool ถูกบันทึกที่ `mcp-server/logs/audit_<agent>.jsonl` (เวลาไทย, ผ่าน/ไม่ผ่าน, id ที่ได้, error) — ไม่มี token

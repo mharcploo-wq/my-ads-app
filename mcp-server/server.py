@@ -33,6 +33,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
 
@@ -87,6 +88,8 @@ parser.add_argument("--portfolios", action="store_true",
                     help="(หน้าแอป) รายการพอร์ตโฟลิโอของ agent นี้ + สถานะ แล้วพิมพ์ผลเป็น JSON")
 parser.add_argument("--insights-summary-json", metavar="PATH", default=None,
                     help="(หน้าแอป) ปุ่ม ✨ หน้าวิเคราะห์โฆษณา: ตัวเลขสรุปจากไฟล์ → Claude สรุป+แนะนำ แล้วพิมพ์ผลเป็น JSON")
+parser.add_argument("--campaign-spend-json", metavar="PATH", default=None,
+                    help="(หน้าแอป) ยอดใช้จ่ายจริง (amount_spent) ราย campaign_id ตามช่วงวันที่ในไฟล์ แล้วพิมพ์ผลเป็น JSON")
 parser.add_argument("--competitors-summary-json", metavar="PATH", default=None,
                     help="(หน้าแอป) หน้าวิเคราะห์คู่แข่ง: ข้อความแอดคู่แข่งจากไฟล์ → Claude สรุป hook/offer + 3 มุมที่ยังไม่มีใครเล่น แล้วพิมพ์ผลเป็น JSON")
 parser.add_argument("--competitors-copy-json", metavar="PATH", default=None,
@@ -2006,6 +2009,92 @@ def send_to_dashboard(date_preset: str = "last_7d") -> dict[str, Any]:
             "total_results": sum(r["results"] for r in rows)}
 
 
+SPEND_IDS_PER_CALL = 100     # campaign_id ต่อ 1 คำขอ (กัน URL ยาวเกิน)
+SPEND_MAX_MONTHS = 37        # Meta เก็บ Insights ย้อนหลังได้ 37 เดือน
+
+
+def _spend_period(since: Any, until: Any) -> tuple[str, str] | str:
+    """ตรวจช่วงวันที่ (นับรวมวันเริ่มและวันจบ · เวลาไทย) — คืน (since, until) หรือข้อความที่ผิด"""
+    try:
+        a, b = (datetime.strptime(str(v or ""), "%Y-%m-%d").date() for v in (since, until))
+    except ValueError:
+        return "เลือกวันเริ่มและวันจบให้ครบ"
+    today = datetime.now(TH_TZ).date()
+    if a > b:
+        return "วันเริ่มต้องไม่อยู่หลังวันจบ"
+    if b > today:
+        return "วันจบต้องไม่เกินวันนี้"
+    if (today.year - a.year) * 12 + today.month - a.month >= SPEND_MAX_MONTHS:
+        return f"Meta ให้ดูย้อนหลังได้ไม่เกิน {SPEND_MAX_MONTHS} เดือน"
+    return a.isoformat(), b.isoformat()
+
+
+def _spend_tokens(account: str) -> list[str]:
+    """token ใน .env ของ agent ที่ตั้งไว้คู่กับบัญชีนี้ — พอร์ตหลัก = META_ACCESS_TOKEN · พอร์ต 2–5 = META_PORTFOLIO_n_TOKEN"""
+    cfgs = [_portfolio_cfg(n) for n in range(1, MAX_PORTFOLIO + 1)]
+    return list(dict.fromkeys(c["TOKEN"] for c in cfgs if c["TOKEN"] and c["AD_ACCOUNT_ID"] == account))
+
+
+def _read_spend(account: str, ids: list[str], since: str, until: str) -> tuple[dict[str, Decimal] | None, Any]:
+    """ยอดราย campaign_id ด้วย token ปัจจุบัน — คืน (ยอด, None) หรือ (None, error ของ Meta) · อ่านไม่ครบ = error ไม่คืนยอดบางส่วน"""
+    spent = {i: Decimal(0) for i in ids}
+    for n in range(0, len(ids), SPEND_IDS_PER_CALL):
+        ok, rows, err = _graph_get_all(f"{account}/insights", {
+            "level": "campaign",
+            "fields": "campaign_id,spend",
+            "time_range": json.dumps({"since": since, "until": until}),
+            "filtering": json.dumps([{"field": "campaign.id", "operator": "IN", "value": ids[n:n + SPEND_IDS_PER_CALL]}]),
+            "limit": 500,
+        })
+        if not ok:
+            return None, err
+        for row in rows:
+            cid = str(row.get("campaign_id"))
+            if cid in spent:
+                spent[cid] += Decimal(str(row.get("spend") or 0))
+    return spent, None
+
+
+def campaign_spend(spec: dict[str, Any]) -> dict[str, Any]:
+    """(หน้าวิเคราะห์โฆษณา · อ่านอย่างเดียว) ยอดใช้จ่ายจริงจาก Meta Insights ราย campaign_id ตามช่วงวันที่
+    spec: campaign_ids[] (แถวในตาราง) · other_ids[] (แคมเปญตรงตัวกรองที่ไม่มีแถว) · since · until (YYYY-MM-DD)
+          · account (act_… ว่าง = บัญชีหลัก)
+    Insights API เรียก "Amount spent" ว่า spend · แคมเปญที่ Meta ไม่ส่งแถวกลับมา = ไม่ได้ใช้เงินในช่วงนั้น (0)"""
+    period = _spend_period(spec.get("since"), spec.get("until"))
+    if isinstance(period, str):
+        return {"success": False, "error": period}
+    since, until = period
+    table = list(dict.fromkeys(str(i) for i in (spec.get("campaign_ids") or [])))
+    ids = list(dict.fromkeys(table + [str(i) for i in (spec.get("other_ids") or [])]))
+    if not table or not all(re.fullmatch(r"[0-9]+", i) for i in ids):
+        return {"success": False, "error": "รายการแคมเปญไม่ถูกต้อง"}
+    account = str(spec.get("account") or META_AD_ACCOUNT_ID)
+    if not re.fullmatch(r"act_[0-9]+", account):
+        return {"success": False, "error": "บัญชีโฆษณาไม่ถูกต้อง"}
+    tokens = _spend_tokens(account)
+    if not tokens:
+        return {"success": False, "error": f"ยังไม่ได้ใส่ token ของบัญชีโฆษณานี้ใน {ENV_FILE.name} (ตั้งได้ที่แท็บ เชื่อมต่อ API)"}
+
+    spent, why = None, ""
+    for token in tokens:   # บัญชีเดียวตั้งไว้หลายพอร์ตได้ → token หมดอายุ/ไม่มีสิทธิ์ ลองตัวถัดไป
+        with _as_portfolio(token, account):
+            spent, err = _read_spend(account, ids, since, until)
+        if spent is not None:
+            break
+        code = err["error"].get("code") if isinstance(err, dict) and isinstance(err.get("error"), dict) else None
+        if code not in (10, 190, 200):
+            # ข้อความ error ของ requests มี URL เต็ม (รวม token) → ตัดออกก่อนส่งให้หน้าเว็บ
+            why = _meta_error(err).replace(token, "***")
+            break
+        why = f"token ของบัญชีนี้ใน {ENV_FILE.name} หมดอายุหรือไม่มีสิทธิ์ ads_read"
+    if spent is None:
+        return {"success": False, "error": f"อ่านยอดใช้จ่ายจาก Meta ไม่ได้: {why}"}
+    outside = [v for i, v in spent.items() if i not in set(table) and v]
+    return {"success": True, "account": account, "since": since, "until": until,
+            "amount_spent": {i: float(spent[i]) for i in table}, "table_total": float(sum(spent[i] for i in table)),
+            "outside": {"campaigns": len(outside), "amount": float(sum(outside))}, "total": float(sum(spent.values()))}
+
+
 # ---------------------------------------------------------------------------
 # 5) ลงทะเบียน MCP
 # ---------------------------------------------------------------------------
@@ -3304,7 +3393,7 @@ def run_http(server, host: str, port: int) -> None:
 if __name__ == "__main__":
     if (ARGS.status or ARGS.create_json or ARGS.suggest_json or ARGS.search_json or ARGS.adset_json
             or ARGS.reach_json or ARGS.lives or ARGS.live_ad_json or ARGS.pages
-            or ARGS.portfolios or ARGS.check_portfolio or ARGS.insights_summary_json
+            or ARGS.portfolios or ARGS.check_portfolio or ARGS.insights_summary_json or ARGS.campaign_spend_json
             or ARGS.competitors_summary_json or ARGS.competitors_copy_json or ARGS.competitors_image_json or ARGS.competitors_video_json or ARGS.competitors_keywords_json or ARGS.competitors_judge_json or ARGS.competitors_claude_check or ARGS.ai_poll_json or ARGS.ai_stop):
         if PORTFOLIO != 1 and (ARGS.status or ARGS.create_json):
             _auto_portfolio_ids()
@@ -3314,6 +3403,8 @@ if __name__ == "__main__":
             out = ai_stop(ARGS.ai_stop)
         elif ARGS.insights_summary_json:
             out = insights_summary(json.loads(Path(ARGS.insights_summary_json).read_text(encoding="utf-8")))
+        elif ARGS.campaign_spend_json:
+            out = campaign_spend(json.loads(Path(ARGS.campaign_spend_json).read_text(encoding="utf-8")))
         elif ARGS.competitors_summary_json:
             out = competitors_summary(json.loads(Path(ARGS.competitors_summary_json).read_text(encoding="utf-8")))
         elif ARGS.competitors_copy_json:
