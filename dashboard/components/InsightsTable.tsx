@@ -48,10 +48,18 @@ export default function InsightsTable({ rows, open, onToggle, spend }: { rows: N
         <td>{b2(n.m.link_cpc)}</td>
         <td>{b2(n.m.cpm)}</td>
         <td>{n.ranking ? <Dots r={n.ranking} /> : ""}</td>
-        <td className="in-sp">{n.level === "campaign" ? b2(spend?.amount_spent[n.id] ?? null) : ""}</td>
+        <td className="in-sp">{b2(spend?.amount_spent[n.id] ?? null)}</td>
       </tr>,
     );
-    if (on) n.children.forEach((c) => walk(c, depth + 1));
+    if (!on) return;
+    n.children.forEach((c) => walk(c, depth + 1));
+    const rest = spend?.hidden[n.id];
+    if (rest) out.push(
+      <tr key={`${n.id}-rest`} className={`in-l${depth + 1} in-rest`}>
+        <td className="l" colSpan={11}>อีก {rest.rows} {n.level === "campaign" ? "ชุดโฆษณา" : "โฆษณา"}ที่ใช้เงินในวันที่เลือก แต่ไม่ได้ใช้ในช่วงของตาราง</td>
+        <td className="in-sp">{b2(rest.amount)}</td>
+      </tr>,
+    );
   };
   rows.forEach((r) => walk(r, 1));
 
@@ -62,7 +70,7 @@ export default function InsightsTable({ rows, open, onToggle, spend }: { rows: N
           <tr>
             <th className="l">ชื่อ</th><th>ผลลัพธ์</th><th>ต้นทุน/ผลลัพธ์</th><th>ใช้ไป</th><th>การแสดงผล</th><th>การเข้าถึง</th>
             <th>ความถี่</th><th>CTR ลิงก์</th><th>CPC ลิงก์</th><th>CPM</th><th title="คุณภาพ · การมีส่วนร่วม · conversion">อันดับ Meta</th>
-            <th className="in-sp" title="ยอดใช้จ่ายจริงจาก Meta ระดับแคมเปญ ตามวันที่เลือกเหนือตาราง">ใช้จ่าย<br />{spend ? `${fmt.dateShort(spend.since)} – ${fmt.dateShort(spend.until)}` : "ตามวันที่เลือก"}</th>
+            <th className="in-sp" title="ยอดใช้จ่ายจริงจาก Meta ตามวันที่เลือกเหนือตาราง">ใช้จ่าย<br />{spend ? `${fmt.dateShort(spend.since)} – ${fmt.dateShort(spend.until)}` : "ตามวันที่เลือก"}</th>
           </tr>
         </thead>
         <tbody>{out}</tbody>

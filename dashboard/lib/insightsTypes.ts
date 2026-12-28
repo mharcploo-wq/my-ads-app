@@ -117,7 +117,8 @@ export interface SpendRange {
   error?: string;
   since: string;
   until: string;
-  amount_spent: Record<string, number>;               // campaign_id → บาท (เฉพาะแถวในตาราง)
+  amount_spent: Record<string, number>;               // id แคมเปญ/ชุดโฆษณา/โฆษณา → บาท (เฉพาะแถวในตาราง)
+  hidden: Record<string, { rows: number; amount: number }>;   // id แม่ → ลูกที่ใช้เงินในวันที่เลือกแต่ไม่มีแถว
   table_total: number;
   outside: { campaigns: number; amount: number };     // แคมเปญที่ใช้เงินในวันที่เลือก แต่ไม่มีแถวในตาราง
   total: number;                                      // ในตาราง + นอกตาราง

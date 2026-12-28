@@ -2035,38 +2035,59 @@ def _spend_tokens(account: str) -> list[str]:
     return list(dict.fromkeys(c["TOKEN"] for c in cfgs if c["TOKEN"] and c["AD_ACCOUNT_ID"] == account))
 
 
-def _read_spend(account: str, ids: list[str], since: str, until: str) -> tuple[dict[str, Decimal] | None, Any]:
-    """ยอดราย campaign_id ด้วย token ปัจจุบัน — คืน (ยอด, None) หรือ (None, error ของ Meta) · อ่านไม่ครบ = error ไม่คืนยอดบางส่วน"""
-    spent = {i: Decimal(0) for i in ids}
-    for n in range(0, len(ids), SPEND_IDS_PER_CALL):
+SPEND_PARENT = {"campaign": None, "adset": "campaign_id", "ad": "adset_id"}
+
+
+def _spend_level(account: str, level: str, campaign_ids: list[str], since: str, until: str
+                 ) -> tuple[dict[str, tuple[str, Decimal]] | None, Any]:
+    """ยอดของทุกแถวใน level นี้ที่อยู่ใต้ campaign_ids — คืน ({id: (id แม่, ยอด)}, None) หรือ (None, error ของ Meta)"""
+    parent, out = SPEND_PARENT[level], {}
+    for n in range(0, len(campaign_ids), SPEND_IDS_PER_CALL):
         ok, rows, err = _graph_get_all(f"{account}/insights", {
-            "level": "campaign",
-            "fields": "campaign_id,spend",
+            "level": level,
+            "fields": ",".join(filter(None, [f"{level}_id", parent, "spend"])),
             "time_range": json.dumps({"since": since, "until": until}),
-            "filtering": json.dumps([{"field": "campaign.id", "operator": "IN", "value": ids[n:n + SPEND_IDS_PER_CALL]}]),
+            "filtering": json.dumps([{"field": "campaign.id", "operator": "IN",
+                                      "value": campaign_ids[n:n + SPEND_IDS_PER_CALL]}]),
             "limit": 500,
         })
         if not ok:
             return None, err
         for row in rows:
-            cid = str(row.get("campaign_id"))
-            if cid in spent:
-                spent[cid] += Decimal(str(row.get("spend") or 0))
-    return spent, None
+            out[str(row.get(f"{level}_id"))] = (str(row.get(parent)) if parent else "", Decimal(str(row.get("spend") or 0)))
+    return out, None
+
+
+def _read_spend(account: str, table: list[str], ids: list[str], since: str, until: str
+                ) -> tuple[dict[str, dict[str, tuple[str, Decimal]]] | None, Any]:
+    """ยอด 3 ระดับด้วย token ปัจจุบัน — อ่านไม่ครบ = error ไม่คืนยอดบางส่วน
+    แคมเปญก่อน (token ใช้ไม่ได้/ติดโควตา จะหยุดที่คำขอเดียว) แล้วค่อยถามชุดโฆษณา + โฆษณาพร้อมกัน เฉพาะแคมเปญที่มีแถว"""
+    camps, err = _spend_level(account, "campaign", ids, since, until)
+    if camps is None:
+        return None, err
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        kids = list(pool.map(lambda lv: _spend_level(account, lv, table, since, until), ("adset", "ad")))
+    for rows, err in kids:
+        if rows is None:
+            return None, err
+    return {"campaign": camps, "adset": kids[0][0], "ad": kids[1][0]}, None
 
 
 def campaign_spend(spec: dict[str, Any]) -> dict[str, Any]:
-    """(หน้าวิเคราะห์โฆษณา · อ่านอย่างเดียว) ยอดใช้จ่ายจริงจาก Meta Insights ราย campaign_id ตามช่วงวันที่
-    spec: campaign_ids[] (แถวในตาราง) · other_ids[] (แคมเปญตรงตัวกรองที่ไม่มีแถว) · since · until (YYYY-MM-DD)
+    """(หน้าวิเคราะห์โฆษณา · อ่านอย่างเดียว) ยอดใช้จ่ายจริงจาก Meta Insights ราย campaign_id ตามช่วงวันที่ + ชุดโฆษณา/โฆษณาข้างใน
+    spec: campaign_ids[] · adset_ids[] · ad_ids[] (แถวในตาราง) · other_ids[] (แคมเปญตรงตัวกรองที่ไม่มีแถว) · since · until (YYYY-MM-DD)
           · account (act_… ว่าง = บัญชีหลัก)
-    Insights API เรียก "Amount spent" ว่า spend · แคมเปญที่ Meta ไม่ส่งแถวกลับมา = ไม่ได้ใช้เงินในช่วงนั้น (0)"""
+    hidden = {id แม่: ลูกที่ใช้เงินในวันที่เลือกแต่ไม่มีแถว} → ยอดลูกรวมกันแล้วตรงกับยอดแม่
+    Insights API เรียก "Amount spent" ว่า spend · รายการที่ Meta ไม่ส่งแถวกลับมา = ไม่ได้ใช้เงินในช่วงนั้น (0)"""
     period = _spend_period(spec.get("since"), spec.get("until"))
     if isinstance(period, str):
         return {"success": False, "error": period}
     since, until = period
     table = list(dict.fromkeys(str(i) for i in (spec.get("campaign_ids") or [])))
     ids = list(dict.fromkeys(table + [str(i) for i in (spec.get("other_ids") or [])]))
-    if not table or not all(re.fullmatch(r"[0-9]+", i) for i in ids):
+    adsets, ads = ([str(i) for i in (spec.get(k) or [])] for k in ("adset_ids", "ad_ids"))
+    if not table or not all(re.fullmatch(r"[0-9]+", i) for i in ids + adsets + ads):
         return {"success": False, "error": "รายการแคมเปญไม่ถูกต้อง"}
     account = str(spec.get("account") or META_AD_ACCOUNT_ID)
     if not re.fullmatch(r"act_[0-9]+", account):
@@ -2075,11 +2096,11 @@ def campaign_spend(spec: dict[str, Any]) -> dict[str, Any]:
     if not tokens:
         return {"success": False, "error": f"ยังไม่ได้ใส่ token ของบัญชีโฆษณานี้ใน {ENV_FILE.name} (ตั้งได้ที่แท็บ เชื่อมต่อ API)"}
 
-    spent, why = None, ""
+    got, why = None, ""
     for token in tokens:   # บัญชีเดียวตั้งไว้หลายพอร์ตได้ → token หมดอายุ/ไม่มีสิทธิ์ ลองตัวถัดไป
         with _as_portfolio(token, account):
-            spent, err = _read_spend(account, ids, since, until)
-        if spent is not None:
+            got, err = _read_spend(account, table, ids, since, until)
+        if got is not None:
             break
         code = err["error"].get("code") if isinstance(err, dict) and isinstance(err.get("error"), dict) else None
         if code not in (10, 190, 200):
@@ -2087,11 +2108,25 @@ def campaign_spend(spec: dict[str, Any]) -> dict[str, Any]:
             why = _meta_error(err).replace(token, "***")
             break
         why = f"token ของบัญชีนี้ใน {ENV_FILE.name} หมดอายุหรือไม่มีสิทธิ์ ads_read"
-    if spent is None:
+    if got is None:
         return {"success": False, "error": f"อ่านยอดใช้จ่ายจาก Meta ไม่ได้: {why}"}
+    zero = ("", Decimal(0))
+    spent = {i: got["campaign"].get(i, zero)[1] for i in ids}
     outside = [v for i, v in spent.items() if i not in set(table) and v]
+    hidden: dict[str, dict[str, Any]] = {}
+    for level, shown, parents in (("adset", set(adsets), set(table)), ("ad", set(ads), set(adsets))):
+        for i, (parent, v) in got[level].items():
+            if v and i not in shown and parent in parents:
+                h = hidden.setdefault(parent, {"rows": 0, "amount": Decimal(0)})
+                h["rows"] += 1
+                h["amount"] += v
+    amount = {i: spent[i] for i in table}
+    amount.update({i: got["adset"].get(i, zero)[1] for i in adsets})
+    amount.update({i: got["ad"].get(i, zero)[1] for i in ads})
     return {"success": True, "account": account, "since": since, "until": until,
-            "amount_spent": {i: float(spent[i]) for i in table}, "table_total": float(sum(spent[i] for i in table)),
+            "amount_spent": {i: float(v) for i, v in amount.items()},
+            "hidden": {i: {"rows": h["rows"], "amount": float(h["amount"])} for i, h in hidden.items()},
+            "table_total": float(sum(spent[i] for i in table)),
             "outside": {"campaigns": len(outside), "amount": float(sum(outside))}, "total": float(sum(spent.values()))}
 
 

@@ -20,13 +20,15 @@ export async function POST(req: Request) {
   const data = await getInsights(range, who, false, account);
   if (!data.ok) return NextResponse.json({ ok: false, error: data.error }, { status: 502 });
 
+  const adsets = data.campaigns.flatMap((c) => c.children);
   const tmp = path.join(os.tmpdir(), `ads-spend-${randomUUID()}`);
   await fs.mkdir(tmp, { recursive: true });
   try {
     const file = path.join(tmp, "spend.json");
     await fs.writeFile(file, JSON.stringify({
       account: data.account.id, since: body?.since, until: body?.until,
-      campaign_ids: data.campaigns.map((c) => c.id), other_ids: data.idle.map((c) => c.id),
+      campaign_ids: data.campaigns.map((c) => c.id), adset_ids: adsets.map((s) => s.id),
+      ad_ids: adsets.flatMap((s) => s.children.map((a) => a.id)), other_ids: data.idle.map((c) => c.id),
     }), "utf8");
     const result = await runCreator<SpendRange>("claude", ["--campaign-spend-json", file], 120_000);
     return NextResponse.json({ ok: true, result });

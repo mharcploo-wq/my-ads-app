@@ -18,18 +18,21 @@ class Resp:
 
 @pytest.fixture
 def meta(server, monkeypatch):
-    """Meta จำลอง: ใส่คำตอบเรียงตามคำขอ · calls เก็บคำขอที่ถูกยิงจริง"""
+    """Meta จำลอง: replies = คำตอบระดับแคมเปญเรียงตามคำขอ (calls เก็บคำขอ)
+    kids = คำตอบระดับชุดโฆษณา/โฆษณา (ถูกถามพร้อมกัน ลำดับไม่แน่นอน จึงแยกตามระดับ)"""
     class Fake:
-        replies, calls = [], []
-
         def get(self, url, params=None, timeout=None):
+            level = (params or {}).get("level")
+            if level in ("adset", "ad"):
+                self.kid_calls.append(params)
+                return self.kids.get(level, Resp({"data": []}))
             self.calls.append((url, params))
             r = self.replies.pop(0)
             if isinstance(r, Exception):
                 raise r
             return r
     f = Fake()
-    f.replies, f.calls = [], []
+    f.replies, f.calls, f.kids, f.kid_calls = [], [], {}, []
     monkeypatch.setattr(server.requests, "get", f.get)
     return f
 
@@ -91,7 +94,7 @@ def test_rate_limit_does_not_burn_other_tokens(server, meta, monkeypatch):
     portfolio(monkeypatch, 3, "PF3-TOKEN")
     meta.replies = [Resp({"error": {"message": "limit", "code": 17}}, 400)]
     assert not server.campaign_spend(spec(server, account="act_222"))["success"]
-    assert len(meta.calls) == 1
+    assert len(meta.calls) == 1 and meta.kid_calls == []
 
 
 def test_unknown_account_never_uses_main_token(server, meta):
@@ -142,6 +145,7 @@ def test_bad_dates_never_reach_meta(server, meta, since, until, word):
 
 
 @pytest.mark.parametrize("bad", [{"campaign_ids": []}, {"campaign_ids": ["1", "x"]}, {"campaign_ids": ["1\n"]},
+                                 {"adset_ids": ["x"]}, {"ad_ids": ["1,2"]},
                                  {"account": "222"}, {"account": "act_1/../me"}])
 def test_bad_ids_never_reach_meta(server, meta, bad):
     assert not server.campaign_spend(spec(server, **bad))["success"]
@@ -164,6 +168,44 @@ def test_second_page_failure_is_an_error_not_partial(server, meta):
     meta.replies = [Resp({"data": [{"campaign_id": "1", "spend": "1"}], "paging": {"next": "https://next"}}),
                     Resp({"error": {"message": "limit", "code": 17}})]
     r = server.campaign_spend(spec(server))
+    assert not r["success"] and "amount_spent" not in r
+
+
+def tree(meta):
+    """แคมเปญ 1 = ชุด 11 (โฆษณา 111 + 112) + ชุด 12 (โฆษณา 121)"""
+    meta.replies = [Resp({"data": [{"campaign_id": "1", "spend": "100"}]})]
+    meta.kids = {"adset": Resp({"data": [{"campaign_id": "1", "adset_id": "11", "spend": "70.5"},
+                                         {"campaign_id": "1", "adset_id": "12", "spend": "29.5"}]}),
+                 "ad": Resp({"data": [{"adset_id": "11", "ad_id": "111", "spend": "50.5"}, {"adset_id": "11", "ad_id": "112", "spend": "20"},
+                                      {"adset_id": "12", "ad_id": "121", "spend": "29.5"}]})}
+
+
+def test_adset_and_ad_rows_get_their_own_amount(server, meta):
+    tree(meta)
+    r = server.campaign_spend(spec(server, campaign_ids=["1"], adset_ids=["11", "12", "13"], ad_ids=["111", "112", "121"]))
+    assert r["amount_spent"] == {"1": 100.0, "11": 70.5, "12": 29.5, "13": 0.0, "111": 50.5, "112": 20.0, "121": 29.5}
+    assert r["hidden"] == {} and r["table_total"] == r["total"] == 100.0   # ยอดรวมนับระดับแคมเปญเท่านั้น ไม่นับซ้ำ
+
+
+def test_children_without_row_are_reported_under_parent_once(server, meta):
+    tree(meta)
+    r = server.campaign_spend(spec(server, campaign_ids=["1"], adset_ids=["11"], ad_ids=["111"]))
+    # ชุด 12 ไม่มีแถว → บอกใต้แคมเปญ · โฆษณา 121 อยู่ในชุดที่ไม่มีแถว → ไม่บอกซ้ำ
+    assert r["hidden"] == {"1": {"rows": 1, "amount": 29.5}, "11": {"rows": 1, "amount": 20.0}}
+
+
+def test_children_are_asked_only_for_campaigns_in_table(server, meta):
+    meta.replies = [Resp({"data": []})]
+    server.campaign_spend(spec(server, campaign_ids=["1"], other_ids=["8"]))
+    assert sorted(p["level"] for p in meta.kid_calls) == ["ad", "adset"]
+    assert all(json.loads(p["filtering"])[0]["value"] == ["1"] for p in meta.kid_calls)
+
+
+@pytest.mark.parametrize("level", ["adset", "ad"])
+def test_child_failure_is_an_error_not_partial(server, meta, level):
+    tree(meta)
+    meta.kids[level] = Resp({"error": {"message": "limit", "code": 17}}, 400)
+    r = server.campaign_spend(spec(server, campaign_ids=["1"]))
     assert not r["success"] and "amount_spent" not in r
 
 
