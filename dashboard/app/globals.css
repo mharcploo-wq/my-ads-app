@@ -465,11 +465,11 @@ img.fbp-av { object-fit: cover; }
 .in-table .in-sp, .in-table tr.in-l1 td.in-sp { background: #16202d; border-left: 1px solid #2f4d74; }
 .in-table td.in-sp, .in-table tfoot td { font-weight: 600; }
 .in-table tr.in-rest td.l { color: var(--text-muted); }
-/* ตรึงคอลัมน์ชื่อ (ซ้าย) + ROAS (ขวา) — ตารางกว้างเกินจอ เลื่อนแล้วยังเห็นทั้งคู่ */
+/* ตรึงคอลัมน์ชื่อ (ซ้าย) + สถานะ ROI (ขวา) — ตารางกว้างเกินจอ เลื่อนแล้วยังเห็นทั้งคู่ */
 @media (min-width: 900px) {
   .in-table th:first-child, .in-table td.l:not([colspan]) { position: sticky; left: 0; z-index: 1; background: var(--surface-1); }
   .in-table tbody tr:hover td.l:not([colspan]) { background: var(--surface-2); }
-  .in-table .in-roas { position: sticky; right: 0; z-index: 1; }
+  .in-table .in-stat { position: sticky; right: 0; z-index: 1; }
   .in-table .in-name { max-width: 380px; }
   .in-stick { position: sticky; left: 8px; display: inline-block; }
 }
@@ -491,6 +491,17 @@ img.fbp-av { object-fit: cover; }
 .in-pop-f { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--border); margin-top: 8px; padding-top: 10px; }
 .in-pop-f input { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; font: inherit; min-width: 0; }
 .in-pop-f #sale-amount { flex: 1; }
+.in-mult { flex: 1; }
+.in-mult small { display: block; color: var(--text-muted); }
+.in-pop-f #sale-mult { width: 72px; }
+.in-t-good { color: #6fd46f; }
+.in-t-thin { color: var(--warning); }
+.in-t-bad { color: #ff8a8a; }
+.in-table .in-stat { text-align: left; }
+.in-roi { border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px; font-size: 11.5px; font-weight: 500; white-space: nowrap; color: var(--text-muted); }
+.in-roi.good { color: #6fd46f; border-color: #1d4a1d; background: #102010; }
+.in-roi.thin { color: var(--warning); border-color: #5a4512; background: #2a210c; }
+.in-roi.bad { color: #ff8a8a; border-color: #5a1f1f; background: #2a1212; }
 .in-pop-e { color: #ff8a8a; margin-top: 8px; }
 .in-spbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 4px 10px; font-size: 12.5px; }
 .in-spbar input { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font: inherit; }

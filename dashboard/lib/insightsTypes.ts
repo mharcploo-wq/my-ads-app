@@ -111,10 +111,19 @@ export interface InsightsData {
 
 export type InsightsResponse = InsightsData | { ok: false; error: string; sources?: InsightsSource[]; account?: string | null };
 
-/** ยอดขายที่กรอกเอง 1 รายการ (data/sales.json) */
+/** ยอดขายที่กรอกเอง 1 รายการ (ตาราง manual_revenue) */
 export interface SaleEntry { id: string; campaign_id: string; date: string; amount: number }
-/** ยอดขายของ 1 แถวในช่วงวันที่เลือก — Meta มียอด = ใช้ของ Meta อย่างเดียว (ไม่บวกยอดที่กรอก กันนับซ้ำ) */
-export interface RowSales { amount: number; source: "meta" | "manual"; roas: number | null }   // roas null = ไม่ได้ใช้เงินในช่วงนี้
+/** ผล ROI ของ 1 แถวในช่วงวันที่เลือก (lib/roi.ts calcROI) — status ไม่ใช่ OK → roas, roi, profit เป็น null */
+export type RoiStatus = "OK" | "NO_SPEND" | "NO_REVENUE";
+export interface RoiRow {
+  status: RoiStatus;
+  revenue: number;                      // Meta × ตัวคูณ หรือยอดที่กรอกเอง
+  source: "meta" | "manual" | null;
+  roas: number | null;                  // เท่า
+  roi: number | null;                   // %
+  profit: number | null;                // บาท (ยอดขาย − ค่าโฆษณา ยังไม่หักต้นทุนสินค้า)
+  tone: "good" | "thin" | "bad" | "none";   // กำไร · กำไรบาง · ขาดทุน · ยังคิดไม่ได้
+}
 
 /** ยอดใช้จ่ายจริงตามวันที่เลือก (server.py campaign_spend) — ยอดรวมทุกตัวคิดที่ server.py */
 export interface SpendResult {
@@ -128,12 +137,15 @@ export interface SpendResult {
   outside: { campaigns: number; amount: number };     // แคมเปญที่ใช้เงินในวันที่เลือก แต่ไม่มีแถวในตาราง
   total: number;                                      // ในตาราง + นอกตาราง
   purchase_value: Record<string, number>;             // id → มูลค่าการซื้อที่ Meta นับได้ (เฉพาะแถวที่มียอด)
+  purchases: Record<string, number>;                  // id แคมเปญ → จำนวนการซื้อที่ Meta นับได้
+  meta_roas: Record<string, number>;                  // id แคมเปญ → purchase_roas ของ Meta
 }
 
-/** + ยอดขายและ ROAS (lib/roas.ts คิดที่ server) */
+/** + ยอดขาย ROAS และ ROI (lib/roi.ts คิดที่ server) */
 export interface SpendRange extends SpendResult {
-  sales: Record<string, RowSales>;                    // เฉพาะแถวที่มียอดขาย
-  sales_total: { campaigns: number; amount: number; roas: number | null } | null;   // เฉพาะแคมเปญที่มียอดขายแล้ว · null = ยังไม่มีเลย
+  roi: Record<string, RoiRow>;                        // ทุกแคมเปญในตาราง + ชุดโฆษณา/โฆษณาที่ Meta มียอด
+  roi_total: (RoiRow & { campaigns: number }) | null; // เฉพาะแคมเปญที่มียอดขายแล้ว · null = ยังไม่มีเลย
+  multipliers: Record<string, number>;                // id แคมเปญ → ตัวคูณยอดจาก Meta
   entries: Record<string, (SaleEntry & { in_range: boolean })[]>;   // id แคมเปญ → ยอดที่กรอกไว้ทั้งหมด เรียงตามวันที่
 }
 

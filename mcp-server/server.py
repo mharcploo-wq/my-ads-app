@@ -35,7 +35,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 import requests
 from dotenv import dotenv_values
@@ -2041,19 +2041,35 @@ SPEND_PARENT = {"campaign": None, "adset": "campaign_id", "ad": "adset_id"}
 PURCHASE_VALUE_TYPES = ("omni_purchase", "purchase", "offsite_conversion.fb_pixel_purchase")
 
 
-def _purchase_value(row: dict[str, Any]) -> Decimal:
-    values = {v.get("action_type"): v.get("value") for v in row.get("action_values") or []}
+class SpendRow(NamedTuple):
+    parent: str = ""
+    spend: Decimal = Decimal(0)
+    value: Decimal = Decimal(0)     # มูลค่าการซื้อ
+    purchases: int = 0              # จำนวนการซื้อ
+    roas: Decimal = Decimal(0)      # purchase_roas ของ Meta
+
+
+def _purchase(row: dict[str, Any], field: str) -> Decimal:
+    """ค่าของการซื้อใน field (action_values = มูลค่า · actions = จำนวนครั้ง · purchase_roas = เท่า) — ไม่มี = 0"""
+    values = {v.get("action_type"): v.get("value") for v in row.get(field) or []}
     return next((Decimal(str(values[t] or 0)) for t in PURCHASE_VALUE_TYPES if t in values), Decimal(0))
 
 
+def _spend_row(row: dict[str, Any], parent: str | None) -> SpendRow:
+    spend, roas = Decimal(str(row.get("spend") or 0)), _purchase(row, "purchase_roas")
+    # บางแถว Meta ให้ purchase_roas แต่ไม่ให้มูลค่าใน action_values → คิดย้อนจาก ROAS
+    value = _purchase(row, "action_values") or (spend * roas).quantize(Decimal("0.01"))
+    return SpendRow(str(row.get(parent)) if parent else "", spend, value, int(_purchase(row, "actions")), roas)
+
+
 def _spend_level(account: str, level: str, campaign_ids: list[str], since: str, until: str
-                 ) -> tuple[dict[str, tuple[str, Decimal, Decimal]] | None, Any]:
-    """ยอดของทุกแถวใน level นี้ที่อยู่ใต้ campaign_ids — คืน ({id: (id แม่, ค่าโฆษณา, มูลค่าการซื้อ)}, None) หรือ (None, error ของ Meta)"""
+                 ) -> tuple[dict[str, SpendRow] | None, Any]:
+    """ยอดของทุกแถวใน level นี้ที่อยู่ใต้ campaign_ids — คืน ({id: SpendRow}, None) หรือ (None, error ของ Meta)"""
     parent, out = SPEND_PARENT[level], {}
     for n in range(0, len(campaign_ids), SPEND_IDS_PER_CALL):
         ok, rows, err = _graph_get_all(f"{account}/insights", {
             "level": level,
-            "fields": ",".join(filter(None, [f"{level}_id", parent, "spend", "action_values"])),
+            "fields": ",".join(filter(None, [f"{level}_id", parent, "spend", "actions", "action_values", "purchase_roas"])),
             "time_range": json.dumps({"since": since, "until": until}),
             "filtering": json.dumps([{"field": "campaign.id", "operator": "IN",
                                       "value": campaign_ids[n:n + SPEND_IDS_PER_CALL]}]),
@@ -2062,13 +2078,12 @@ def _spend_level(account: str, level: str, campaign_ids: list[str], since: str, 
         if not ok:
             return None, err
         for row in rows:
-            out[str(row.get(f"{level}_id"))] = (str(row.get(parent)) if parent else "", Decimal(str(row.get("spend") or 0)),
-                                                _purchase_value(row))
+            out[str(row.get(f"{level}_id"))] = _spend_row(row, parent)
     return out, None
 
 
 def _read_spend(account: str, table: list[str], ids: list[str], since: str, until: str
-                ) -> tuple[dict[str, dict[str, tuple[str, Decimal, Decimal]]] | None, Any]:
+                ) -> tuple[dict[str, dict[str, SpendRow]] | None, Any]:
     """ยอด 3 ระดับด้วย token ปัจจุบัน — อ่านไม่ครบ = error ไม่คืนยอดบางส่วน
     แคมเปญก่อน (token ใช้ไม่ได้/ติดโควตา จะหยุดที่คำขอเดียว) แล้วค่อยถามชุดโฆษณา + โฆษณาพร้อมกัน เฉพาะแคมเปญที่มีแถว"""
     camps, err = _spend_level(account, "campaign", ids, since, until)
@@ -2088,7 +2103,8 @@ def campaign_spend(spec: dict[str, Any]) -> dict[str, Any]:
     spec: campaign_ids[] · adset_ids[] · ad_ids[] (แถวในตาราง) · other_ids[] (แคมเปญตรงตัวกรองที่ไม่มีแถว) · since · until (YYYY-MM-DD)
           · account (act_… ว่าง = บัญชีหลัก)
     hidden = {id แม่: ลูกที่ใช้เงินในวันที่เลือกแต่ไม่มีแถว} → ยอดลูกรวมกันแล้วตรงกับยอดแม่
-    purchase_value = {id: มูลค่าการซื้อที่ Meta นับได้} เฉพาะแถวที่มียอด (หน้าแอปใช้คิด ROAS)
+    purchase_value = {id: มูลค่าการซื้อที่ Meta นับได้} เฉพาะแถวที่มียอด (หน้าแอปใช้คิด ROAS + ROI)
+    purchases / meta_roas = จำนวนการซื้อ / purchase_roas ของ Meta รายแคมเปญ
     Insights API เรียก "Amount spent" ว่า spend · รายการที่ Meta ไม่ส่งแถวกลับมา = ไม่ได้ใช้เงินในช่วงนั้น (0)"""
     period = _spend_period(spec.get("since"), spec.get("until"))
     if isinstance(period, str):
@@ -2120,24 +2136,27 @@ def campaign_spend(spec: dict[str, Any]) -> dict[str, Any]:
         why = f"token ของบัญชีนี้ใน {ENV_FILE.name} หมดอายุหรือไม่มีสิทธิ์ ads_read"
     if got is None:
         return {"success": False, "error": f"อ่านยอดใช้จ่ายจาก Meta ไม่ได้: {why}"}
-    zero = ("", Decimal(0), Decimal(0))
-    spent = {i: got["campaign"].get(i, zero)[1] for i in ids}
+    zero = SpendRow()
+    spent = {i: got["campaign"].get(i, zero).spend for i in ids}
     outside = [v for i, v in spent.items() if i not in set(table) and v]
     hidden: dict[str, dict[str, Any]] = {}
     for level, shown, parents in (("adset", set(adsets), set(table)), ("ad", set(ads), set(adsets))):
-        for i, (parent, v, _) in got[level].items():
+        for i, (parent, v, *_) in got[level].items():
             if v and i not in shown and parent in parents:
                 h = hidden.setdefault(parent, {"rows": 0, "amount": Decimal(0)})
                 h["rows"] += 1
                 h["amount"] += v
     amount = {i: spent[i] for i in table}
-    amount.update({i: got["adset"].get(i, zero)[1] for i in adsets})
-    amount.update({i: got["ad"].get(i, zero)[1] for i in ads})
-    bought = {i: got[level][i][2] for level, shown in (("campaign", table), ("adset", adsets), ("ad", ads))
-              for i in shown if i in got[level] and got[level][i][2] > 0}
+    amount.update({i: got["adset"].get(i, zero).spend for i in adsets})
+    amount.update({i: got["ad"].get(i, zero).spend for i in ads})
+    camps = {i: got["campaign"][i] for i in table if i in got["campaign"]}
+    bought = {i: got[level][i].value for level, shown in (("campaign", table), ("adset", adsets), ("ad", ads))
+              for i in shown if i in got[level] and got[level][i].value > 0}
     return {"success": True, "account": account, "since": since, "until": until,
             "amount_spent": {i: float(v) for i, v in amount.items()},
             "purchase_value": {i: float(v) for i, v in bought.items()},
+            "purchases": {i: r.purchases for i, r in camps.items() if r.purchases},
+            "meta_roas": {i: float(r.roas) for i, r in camps.items() if r.roas},
             "hidden": {i: {"rows": h["rows"], "amount": float(h["amount"])} for i, h in hidden.items()},
             "table_total": float(sum(spent[i] for i in table)),
             "outside": {"campaigns": len(outside), "amount": float(sum(outside))}, "total": float(sum(spent.values()))}

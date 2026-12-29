@@ -6,16 +6,16 @@ import { randomUUID } from "crypto";
 import { isLocalRequest, runCreator } from "@/lib/creator";
 import { getInsights, isRange, isWho } from "@/lib/insights";
 import type { SpendResult } from "@/lib/insightsTypes";
-import { withRoas } from "@/lib/roas";
-import { readSales } from "@/lib/sales";
+import { withRoi } from "@/lib/roi";
+import { withStore } from "@/lib/sales";
 
 export const dynamic = "force-dynamic";
 
-/** ผลล่าสุดจาก Meta — เพิ่ม/ลบยอดขายแล้วคิด ROAS ใหม่ได้ทันที ไม่ต้องถาม Meta ซ้ำ */
+/** ผลล่าสุดจาก Meta — เพิ่ม/ลบยอดขายแล้วคิด ROI ใหม่ได้ทันที ไม่ต้องถาม Meta ซ้ำ */
 const KEEP_MS = 10 * 60_000;
 const gc = globalThis as unknown as { __adsSpendLast?: { spec: string; at: number; result: SpendResult } };   // อยู่ข้ามการคอมไพล์ใหม่ของ next dev
 
-/** ยอดใช้จ่ายจริง + ยอดขาย + ROAS ตามวันที่เลือก — POST {range, who, account, since, until, reuse?}
+/** ยอดใช้จ่ายจริง + ยอดขาย + ROAS + ROI ตามวันที่เลือก — POST {range, who, account, since, until, reuse?}
  *  reuse = ใช้ผลจาก Meta ชุดเดิมถ้ายังตรงกันและไม่เกิน 10 นาที
  *  รายการแคมเปญมาจากชุดเดียวกับที่หน้าจอแสดง (จาก cache) · server.py ตรวจวันที่ เลือก token ตามบัญชี และคิดยอดรวม */
 export async function POST(req: Request) {
@@ -33,17 +33,25 @@ export async function POST(req: Request) {
     campaign_ids: data.campaigns.map((c) => c.id), adset_ids: adsets.map((s) => s.id),
     ad_ids: adsets.flatMap((s) => s.children.map((a) => a.id)), other_ids: data.idle.map((c) => c.id),
   });
-  const reply = async (r: SpendResult) => NextResponse.json({ ok: true, result: r.success ? withRoas(r, data.campaigns.map((c) => c.id), await readSales()) : r });
+  const rows = data.campaigns.map((c) => ({ id: c.id, kids: c.children.flatMap((s) => [s.id, ...s.children.map((a) => a.id)]) }));
+  const reply = (r: SpendResult) => {
+    if (!r.success) return NextResponse.json({ ok: true, result: r });
+    return NextResponse.json({ ok: true, result: withStore((s) => {
+      const full = withRoi(r, rows, s.sales(), s.multipliers());
+      s.saveRoi(data.account.id, full);
+      return full;
+    }) });
+  };
   const tmp = path.join(os.tmpdir(), `ads-spend-${randomUUID()}`);
   try {
     const last = gc.__adsSpendLast;
-    if (body?.reuse && last?.spec === spec && Date.now() - last.at < KEEP_MS) return await reply(last.result);
+    if (body?.reuse && last?.spec === spec && Date.now() - last.at < KEEP_MS) return reply(last.result);
     await fs.mkdir(tmp, { recursive: true });
     const file = path.join(tmp, "spend.json");
     await fs.writeFile(file, spec, "utf8");
     const result = await runCreator<SpendResult>("claude", ["--campaign-spend-json", file], 120_000);
     if (result.success) gc.__adsSpendLast = { spec, at: Date.now(), result };
-    return await reply(result);
+    return reply(result);
   } catch (e) {
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status: 500 });
   } finally {

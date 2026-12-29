@@ -241,3 +241,16 @@ def test_token_never_leaks_in_network_error(server, meta):
     meta.replies = [requests.ConnectionError(f"url: /insights?access_token={FAKE_TOKEN}")]
     r = server.campaign_spend(spec(server))
     assert not r["success"] and FAKE_TOKEN not in json.dumps(r)
+
+
+def test_purchase_count_and_meta_roas_per_campaign(server, meta):
+    meta.replies = [Resp({"data": [{"campaign_id": "1", "spend": "100", "actions": bought(("omni_purchase", "3"), ("purchase", "3"), ("like", "9")),
+                                    "action_values": bought(("omni_purchase", "450.25")), "purchase_roas": bought(("omni_purchase", "4.5025"))}]})]
+    r = server.campaign_spend(spec(server))
+    assert {"spend", "actions", "action_values", "purchase_roas"} <= set(meta.calls[0][1]["fields"].split(","))
+    assert r["purchases"] == {"1": 3} and r["meta_roas"] == {"1": 4.5025} and r["purchase_value"] == {"1": 450.25}
+
+
+def test_value_from_purchase_roas_when_action_values_missing(server, meta):
+    meta.replies = [Resp({"data": [{"campaign_id": "1", "spend": "200", "purchase_roas": bought(("omni_purchase", "2.5"))}]})]
+    assert server.campaign_spend(spec(server))["purchase_value"] == {"1": 500.0}

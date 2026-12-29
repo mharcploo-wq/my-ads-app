@@ -1,40 +1,22 @@
 import "server-only";
-import { promises as fs } from "fs";
 import path from "path";
-import { randomUUID } from "crypto";
-import type { SaleEntry } from "./insightsTypes";
+import { openRoiStore, type RoiStore } from "./roiStore";
 
-/** ยอดขายที่กรอกเองรายแคมเปญ — เก็บในเครื่องนี้ (data/ ไม่เข้า git) ไม่ส่งไป Meta */
-const FILE = path.join(process.cwd(), "data", "sales.json");
+/** ยอดขายที่กรอกเอง + ตัวคูณ + ผล ROI — เก็บในเครื่องนี้ (data/ ไม่เข้า git) ไม่ส่งไป Meta */
+const DATA = path.join(process.cwd(), "data");
+const g = globalThis as unknown as { __adsRoiStore?: RoiStore };   // อยู่ข้ามการคอมไพล์ใหม่ของ next dev
 
-let queue: Promise<unknown> = Promise.resolve();
-
-export async function readSales(): Promise<SaleEntry[]> {
-  let raw: string;
+/** ใช้ฐานข้อมูล ROI — ผิดพลาดแล้วแจ้งเป็นข้อความที่ผู้ใช้อ่านได้ (รายละเอียดอยู่ใน log) */
+export function withStore<T>(fn: (s: RoiStore) => T): T {
   try {
-    raw = await fs.readFile(FILE, "utf8");
+    if (!g.__adsRoiStore) {
+      const s = openRoiStore(path.join(DATA, "ads.db"));
+      try { s.importLegacy(path.join(DATA, "sales.json")); } catch (e) { s.close(); throw e; }
+      g.__adsRoiStore = s;
+    }
+    return fn(g.__adsRoiStore);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw new Error("อ่านไฟล์ยอดขายไม่ได้ ลองใหม่อีกครั้ง");
+    console.error("[roi]", e);
+    throw new Error("เปิดฐานข้อมูลยอดขายไม่ได้ ลองใหม่อีกครั้ง");
   }
-  // ไฟล์เสีย = แจ้ง ไม่นับเป็นว่าง (ไม่งั้นการเพิ่มครั้งถัดไปจะเขียนทับยอดเดิมทั้งหมด)
-  try {
-    const list = (JSON.parse(raw) as { entries?: SaleEntry[] }).entries;
-    if (Array.isArray(list)) return list;
-  } catch { /* แจ้งด้านล่าง */ }
-  throw new Error("ไฟล์ยอดขาย (dashboard/data/sales.json) เสีย เปิดอ่านไม่ได้ ยังไม่ได้เขียนทับ");
 }
-
-function update(fn: (list: SaleEntry[]) => SaleEntry[]): Promise<void> {
-  const next = queue.then(async () => {
-    const entries = fn(await readSales());
-    await fs.mkdir(path.dirname(FILE), { recursive: true });
-    await fs.writeFile(FILE + ".tmp", JSON.stringify({ entries }, null, 1), "utf8");
-    await fs.rename(FILE + ".tmp", FILE);
-  });
-  queue = next.catch(() => undefined);
-  return next;
-}
-
-export const addSale = (s: Omit<SaleEntry, "id">) => update((list) => [...list, { id: randomUUID(), ...s }]);
-export const removeSale = (id: string) => update((list) => list.filter((e) => e.id !== id));
